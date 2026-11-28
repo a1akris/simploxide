@@ -54,12 +54,54 @@ pub enum ApiSetProfileAddressResponse {
     /// UserProfileUpdated: User profile updated.
     #[serde(rename = "userProfileUpdated")]
     UserProfileUpdated(Arc<UserProfileUpdatedResponse>),
+    /// UserProfileNoChange: User profile was not changed.
+    #[serde(rename = "userProfileNoChange")]
+    UserProfileNoChange(Arc<UserProfileNoChangeResponse>),
 }
 
 impl ApiSetProfileAddressResponse {
-    pub fn into_inner(self) -> Arc<UserProfileUpdatedResponse> {
-        match self {
-            Self::UserProfileUpdated(inner) => inner,
+    pub fn user_profile_updated(&self) -> Option<&UserProfileUpdatedResponse> {
+        if let Self::UserProfileUpdated(ret) = self {
+            Some(ret)
+        } else {
+            None
+        }
+    }
+
+    pub fn user_profile_no_change(&self) -> Option<&UserProfileNoChangeResponse> {
+        if let Self::UserProfileNoChange(ret) = self {
+            Some(ret)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiSetUserDomainResponse {
+    /// UserProfileUpdated: User profile updated.
+    #[serde(rename = "userProfileUpdated")]
+    UserProfileUpdated(Arc<UserProfileUpdatedResponse>),
+    /// UserProfileNoChange: User profile was not changed.
+    #[serde(rename = "userProfileNoChange")]
+    UserProfileNoChange(Arc<UserProfileNoChangeResponse>),
+}
+
+impl ApiSetUserDomainResponse {
+    pub fn user_profile_updated(&self) -> Option<&UserProfileUpdatedResponse> {
+        if let Self::UserProfileUpdated(ret) = self {
+            Some(ret)
+        } else {
+            None
+        }
+    }
+
+    pub fn user_profile_no_change(&self) -> Option<&UserProfileNoChangeResponse> {
+        if let Self::UserProfileNoChange(ret) = self {
+            Some(ret)
+        } else {
+            None
         }
     }
 }
@@ -175,6 +217,38 @@ impl ApiChatItemReactionResponse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
+pub enum ApiShareMyAddressResponse {
+    /// ChatMsgContent: Chat card content that can be sent.
+    #[serde(rename = "chatMsgContent")]
+    ChatMsgContent(Arc<ChatMsgContentResponse>),
+}
+
+impl ApiShareMyAddressResponse {
+    pub fn into_inner(self) -> Arc<ChatMsgContentResponse> {
+        match self {
+            Self::ChatMsgContent(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiShareChatMsgContentResponse {
+    /// ChatMsgContent: Chat card content that can be sent.
+    #[serde(rename = "chatMsgContent")]
+    ChatMsgContent(Arc<ChatMsgContentResponse>),
+}
+
+impl ApiShareChatMsgContentResponse {
+    pub fn into_inner(self) -> Arc<ChatMsgContentResponse> {
+        match self {
+            Self::ChatMsgContent(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
 pub enum ReceiveFileResponse {
     /// RcvFileAccepted: File accepted to be received.
     #[serde(rename = "rcvFileAccepted")]
@@ -243,6 +317,22 @@ impl ApiAddMemberResponse {
     pub fn into_inner(self) -> Arc<SentGroupInvitationResponse> {
         match self {
             Self::SentGroupInvitation(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiAddMemberViaGroupResponse {
+    /// SentGroupInvitationViaGroup: Group invitation sent to member of another group.
+    #[serde(rename = "sentGroupInvitationViaGroup")]
+    SentGroupInvitationViaGroup(Arc<SentGroupInvitationViaGroupResponse>),
+}
+
+impl ApiAddMemberViaGroupResponse {
+    pub fn into_inner(self) -> Arc<SentGroupInvitationViaGroupResponse> {
+        match self {
+            Self::SentGroupInvitationViaGroup(inner) => inner,
         }
     }
 }
@@ -355,6 +445,38 @@ impl ApiListMembersResponse {
     pub fn into_inner(self) -> Arc<GroupMembersResponse> {
         match self {
             Self::GroupMembers(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiCreateMemberContactResponse {
+    /// NewMemberContact: Member contact created.
+    #[serde(rename = "newMemberContact")]
+    NewMemberContact(Arc<NewMemberContactResponse>),
+}
+
+impl ApiCreateMemberContactResponse {
+    pub fn into_inner(self) -> Arc<NewMemberContactResponse> {
+        match self {
+            Self::NewMemberContact(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiSendMemberContactInvitationResponse {
+    /// NewMemberContactSentInv: Member contact invitation sent.
+    #[serde(rename = "newMemberContactSentInv")]
+    NewMemberContactSentInv(Arc<NewMemberContactSentInvResponse>),
+}
+
+impl ApiSendMemberContactInvitationResponse {
+    pub fn into_inner(self) -> Arc<NewMemberContactSentInvResponse> {
+        match self {
+            Self::NewMemberContactSentInv(inner) => inner,
         }
     }
 }
@@ -477,6 +599,22 @@ impl ApiUpdateGroupProfileResponse {
     pub fn into_inner(self) -> Arc<GroupUpdatedResponse> {
         match self {
             Self::GroupUpdated(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiVerifyGroupDomainResponse {
+    /// GroupDomainVerified: Group domain verified.
+    #[serde(rename = "groupDomainVerified")]
+    GroupDomainVerified(Arc<GroupDomainVerifiedResponse>),
+}
+
+impl ApiVerifyGroupDomainResponse {
+    pub fn into_inner(self) -> Arc<GroupDomainVerifiedResponse> {
+        match self {
+            Self::GroupDomainVerified(inner) => inner,
         }
     }
 }
@@ -629,6 +767,18 @@ pub enum ConnectResponse {
     /// SentInvitation: Invitation sent to contact address.
     #[serde(rename = "sentInvitation")]
     SentInvitation(Arc<SentInvitationResponse>),
+    /// ConnectionPlan: Connection link information.
+    #[serde(rename = "connectionPlan")]
+    ConnectionPlan(Arc<ConnectionPlanResponse>),
+    /// SentInvitationToContact: Invitation sent to contact (when connecting via SimpleX name to a known contact address)..
+    #[serde(rename = "sentInvitationToContact")]
+    SentInvitationToContact(Arc<SentInvitationToContactResponse>),
+    /// StartedConnectionToContact: Connection to contact started (when connecting via prepared contact)..
+    #[serde(rename = "startedConnectionToContact")]
+    StartedConnectionToContact(Arc<StartedConnectionToContactResponse>),
+    /// StartedConnectionToGroup: Connection to channel started (when connecting via channel link)..
+    #[serde(rename = "startedConnectionToGroup")]
+    StartedConnectionToGroup(Arc<StartedConnectionToGroupResponse>),
 }
 
 impl ConnectResponse {
@@ -653,6 +803,131 @@ impl ConnectResponse {
             Some(ret)
         } else {
             None
+        }
+    }
+
+    pub fn connection_plan(&self) -> Option<&ConnectionPlanResponse> {
+        if let Self::ConnectionPlan(ret) = self {
+            Some(ret)
+        } else {
+            None
+        }
+    }
+
+    pub fn sent_invitation_to_contact(&self) -> Option<&SentInvitationToContactResponse> {
+        if let Self::SentInvitationToContact(ret) = self {
+            Some(ret)
+        } else {
+            None
+        }
+    }
+
+    pub fn started_connection_to_contact(&self) -> Option<&StartedConnectionToContactResponse> {
+        if let Self::StartedConnectionToContact(ret) = self {
+            Some(ret)
+        } else {
+            None
+        }
+    }
+
+    pub fn started_connection_to_group(&self) -> Option<&StartedConnectionToGroupResponse> {
+        if let Self::StartedConnectionToGroup(ret) = self {
+            Some(ret)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiPrepareContactResponse {
+    /// NewPreparedChat: Prepared chat.
+    #[serde(rename = "newPreparedChat")]
+    NewPreparedChat(Arc<NewPreparedChatResponse>),
+}
+
+impl ApiPrepareContactResponse {
+    pub fn into_inner(self) -> Arc<NewPreparedChatResponse> {
+        match self {
+            Self::NewPreparedChat(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiPrepareGroupResponse {
+    /// NewPreparedChat: Prepared chat.
+    #[serde(rename = "newPreparedChat")]
+    NewPreparedChat(Arc<NewPreparedChatResponse>),
+}
+
+impl ApiPrepareGroupResponse {
+    pub fn into_inner(self) -> Arc<NewPreparedChatResponse> {
+        match self {
+            Self::NewPreparedChat(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiConnectPreparedContactResponse {
+    /// StartedConnectionToContact: Connection to contact started (when connecting via prepared contact)..
+    #[serde(rename = "startedConnectionToContact")]
+    StartedConnectionToContact(Arc<StartedConnectionToContactResponse>),
+    /// ContactAlreadyExists: Contact already exists.
+    #[serde(rename = "contactAlreadyExists")]
+    ContactAlreadyExists(Arc<ContactAlreadyExistsResponse>),
+}
+
+impl ApiConnectPreparedContactResponse {
+    pub fn started_connection_to_contact(&self) -> Option<&StartedConnectionToContactResponse> {
+        if let Self::StartedConnectionToContact(ret) = self {
+            Some(ret)
+        } else {
+            None
+        }
+    }
+
+    pub fn contact_already_exists(&self) -> Option<&ContactAlreadyExistsResponse> {
+        if let Self::ContactAlreadyExists(ret) = self {
+            Some(ret)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiConnectPreparedGroupResponse {
+    /// StartedConnectionToGroup: Connection to channel started (when connecting via channel link)..
+    #[serde(rename = "startedConnectionToGroup")]
+    StartedConnectionToGroup(Arc<StartedConnectionToGroupResponse>),
+}
+
+impl ApiConnectPreparedGroupResponse {
+    pub fn into_inner(self) -> Arc<StartedConnectionToGroupResponse> {
+        match self {
+            Self::StartedConnectionToGroup(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiConnectContactViaAddressResponse {
+    /// SentInvitationToContact: Invitation sent to contact (when connecting via SimpleX name to a known contact address)..
+    #[serde(rename = "sentInvitationToContact")]
+    SentInvitationToContact(Arc<SentInvitationToContactResponse>),
+}
+
+impl ApiConnectContactViaAddressResponse {
+    pub fn into_inner(self) -> Arc<SentInvitationToContactResponse> {
+        match self {
+            Self::SentInvitationToContact(inner) => inner,
         }
     }
 }
@@ -739,6 +1014,70 @@ impl ApiGetChatsResponse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
+pub enum ApiGetChatResponse {
+    /// ApiChat: Chat and messages.
+    #[serde(rename = "apiChat")]
+    ApiChat(Arc<ApiChatResponse>),
+}
+
+impl ApiGetChatResponse {
+    pub fn into_inner(self) -> Arc<ApiChatResponse> {
+        match self {
+            Self::ApiChat(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiChatItemsReadResponse {
+    /// ItemsReadForChat: Messages marked as read.
+    #[serde(rename = "itemsReadForChat")]
+    ItemsReadForChat(Arc<ItemsReadForChatResponse>),
+}
+
+impl ApiChatItemsReadResponse {
+    pub fn into_inner(self) -> Arc<ItemsReadForChatResponse> {
+        match self {
+            Self::ItemsReadForChat(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiContactInfoResponse {
+    /// ContactInfo: Contact information.
+    #[serde(rename = "contactInfo")]
+    ContactInfo(Arc<ContactInfoResponse>),
+}
+
+impl ApiContactInfoResponse {
+    pub fn into_inner(self) -> Arc<ContactInfoResponse> {
+        match self {
+            Self::ContactInfo(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiGetChatItemInfoResponse {
+    /// ChatItemInfo: Message information.
+    #[serde(rename = "chatItemInfo")]
+    ChatItemInfo(Arc<ChatItemInfoResponse>),
+}
+
+impl ApiGetChatItemInfoResponse {
+    pub fn into_inner(self) -> Arc<ChatItemInfoResponse> {
+        match self {
+            Self::ChatItemInfo(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
 pub enum ApiDeleteChatResponse {
     /// ContactDeleted: Contact deleted.
     #[serde(rename = "contactDeleted")]
@@ -818,6 +1157,22 @@ pub enum ApiSetUserAutoAcceptMemberContactsResponse {
 }
 
 impl ApiSetUserAutoAcceptMemberContactsResponse {
+    pub fn into_inner(self) -> Arc<CmdOkResponse> {
+        match self {
+            Self::CmdOk(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiSetUserAutoAcceptGroupInvitationsResponse {
+    /// CmdOk: Ok.
+    #[serde(rename = "cmdOk")]
+    CmdOk(Arc<CmdOkResponse>),
+}
+
+impl ApiSetUserAutoAcceptGroupInvitationsResponse {
     pub fn into_inner(self) -> Arc<CmdOkResponse> {
         match self {
             Self::CmdOk(inner) => inner,
@@ -952,6 +1307,22 @@ impl ApiSetContactPrefsResponse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
+pub enum ApiSendServiceResponseResponse {
+    /// ServiceReplyAccepted: Service reply accepted for delivery. `connectionId` correlates the reply delivery event..
+    #[serde(rename = "serviceReplyAccepted")]
+    ServiceReplyAccepted(Arc<ServiceReplyAcceptedResponse>),
+}
+
+impl ApiSendServiceResponseResponse {
+    pub fn into_inner(self) -> Arc<ServiceReplyAcceptedResponse> {
+        match self {
+            Self::ServiceReplyAccepted(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
 pub enum StartChatResponse {
     /// ChatStarted: Chat started.
     #[serde(rename = "chatStarted")]
@@ -991,6 +1362,86 @@ impl ApiStopChatResponse {
     pub fn into_inner(self) -> Arc<ChatStoppedResponse> {
         match self {
             Self::ChatStopped(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiGetNetworkConfigResponse {
+    /// NetworkConfig: Network configuration.
+    #[serde(rename = "networkConfig")]
+    NetworkConfig(Arc<NetworkConfigResponse>),
+}
+
+impl ApiGetNetworkConfigResponse {
+    pub fn into_inner(self) -> Arc<NetworkConfigResponse> {
+        match self {
+            Self::NetworkConfig(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiSetNetworkConfigResponse {
+    /// CmdOk: Ok.
+    #[serde(rename = "cmdOk")]
+    CmdOk(Arc<CmdOkResponse>),
+}
+
+impl ApiSetNetworkConfigResponse {
+    pub fn into_inner(self) -> Arc<CmdOkResponse> {
+        match self {
+            Self::CmdOk(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ApiGetUserServersResponse {
+    /// UserServers: User servers and chat relays, grouped by operator.
+    #[serde(rename = "userServers")]
+    UserServers(Arc<UserServersResponse>),
+}
+
+impl ApiGetUserServersResponse {
+    pub fn into_inner(self) -> Arc<UserServersResponse> {
+        match self {
+            Self::UserServers(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ConnectRemoteCtrlResponse {
+    /// RemoteCtrlConnecting: Remote controller is connecting..
+    #[serde(rename = "remoteCtrlConnecting")]
+    RemoteCtrlConnecting(Arc<RemoteCtrlConnectingResponse>),
+}
+
+impl ConnectRemoteCtrlResponse {
+    pub fn into_inner(self) -> Arc<RemoteCtrlConnectingResponse> {
+        match self {
+            Self::RemoteCtrlConnecting(inner) => inner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum VerifyRemoteCtrlSessionResponse {
+    /// RemoteCtrlConnected: Remote controller session connected..
+    #[serde(rename = "remoteCtrlConnected")]
+    RemoteCtrlConnected(Arc<RemoteCtrlConnectedResponse>),
+}
+
+impl VerifyRemoteCtrlSessionResponse {
+    pub fn into_inner(self) -> Arc<RemoteCtrlConnectedResponse> {
+        match self {
+            Self::RemoteCtrlConnected(inner) => inner,
         }
     }
 }
@@ -1052,12 +1503,48 @@ pub struct ActiveUserResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ApiChatResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "chat")]
+    pub chat: AChat,
+
+    #[serde(rename = "navInfo", skip_serializing_if = "Option::is_none")]
+    pub nav_info: Option<NavigationInfo>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
 pub struct ApiChatsResponse {
     #[serde(rename = "user")]
     pub user: User,
 
     #[serde(rename = "chats")]
     pub chats: Vec<AChat>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ChatItemInfoResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "chatItem")]
+    pub chat_item: AChatItem,
+
+    #[serde(rename = "chatItemInfo")]
+    pub chat_item_info: ChatItemInfo,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
@@ -1127,6 +1614,21 @@ pub struct ChatItemsDeletedResponse {
 
     #[serde(rename = "timed", default)]
     pub timed: bool,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ChatMsgContentResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "msgContent")]
+    pub msg_content: MsgContent,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
@@ -1244,6 +1746,27 @@ pub struct ContactDeletedResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ContactInfoResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "contact")]
+    pub contact: Contact,
+
+    #[serde(rename = "connectionStats_", skip_serializing_if = "Option::is_none")]
+    pub connection_stats: Option<ConnectionStats>,
+
+    #[serde(rename = "customUserProfile", skip_serializing_if = "Option::is_none")]
+    pub custom_user_profile: Option<Profile>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
 pub struct ContactPrefsUpdatedResponse {
     #[serde(rename = "user")]
     pub user: User,
@@ -1319,6 +1842,30 @@ pub struct GroupDeletedUserResponse {
 
     #[serde(rename = "msgSigned", default)]
     pub msg_signed: bool,
+
+    #[serde(rename = "localDeletion", default)]
+    pub local_deletion: bool,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct GroupDomainVerifiedResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "groupInfo")]
+    pub group_info: GroupInfo,
+
+    #[serde(
+        rename = "verificationFailure",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub verification_failure: Option<String>,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
@@ -1505,6 +2052,21 @@ pub struct InvitationResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ItemsReadForChatResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "chatInfo")]
+    pub chat_info: ChatInfo,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
 pub struct LeftMemberUserResponse {
     #[serde(rename = "user")]
     pub user: User,
@@ -1586,12 +2148,81 @@ pub struct MembersRoleUserResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct NetworkConfigResponse {
+    #[serde(rename = "networkConfig")]
+    pub network_config: NetworkConfig,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
 pub struct NewChatItemsResponse {
     #[serde(rename = "user")]
     pub user: User,
 
     #[serde(rename = "chatItems")]
     pub chat_items: Vec<AChatItem>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct NewMemberContactResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "contact")]
+    pub contact: Contact,
+
+    #[serde(rename = "groupInfo")]
+    pub group_info: GroupInfo,
+
+    #[serde(rename = "member")]
+    pub member: GroupMember,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct NewMemberContactSentInvResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "contact")]
+    pub contact: Contact,
+
+    #[serde(rename = "groupInfo")]
+    pub group_info: GroupInfo,
+
+    #[serde(rename = "member")]
+    pub member: GroupMember,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct NewPreparedChatResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "chat")]
+    pub chat: AChat,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
@@ -1700,6 +2331,39 @@ pub struct RelayGroupAllowedResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct RemoteCtrlConnectedResponse {
+    #[serde(rename = "remoteCtrl")]
+    pub remote_ctrl: RemoteCtrlInfo,
+
+    #[serde(rename = "compression", default)]
+    pub compression: bool,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct RemoteCtrlConnectingResponse {
+    #[serde(rename = "remoteCtrl_", skip_serializing_if = "Option::is_none")]
+    pub remote_ctrl: Option<RemoteCtrlInfo>,
+
+    #[serde(rename = "ctrlAppInfo")]
+    pub ctrl_app_info: CtrlAppInfo,
+
+    #[serde(rename = "appVersion")]
+    pub app_version: String,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
 pub struct SentConfirmationResponse {
     #[serde(rename = "user")]
     pub user: User,
@@ -1739,6 +2403,30 @@ pub struct SentGroupInvitationResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct SentGroupInvitationViaGroupResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "groupInfo")]
+    pub group_info: GroupInfo,
+
+    #[serde(rename = "member")]
+    pub member: GroupMember,
+
+    #[serde(rename = "viaGroupInfo")]
+    pub via_group_info: GroupInfo,
+
+    #[serde(rename = "viaMember")]
+    pub via_member: GroupMember,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
 pub struct SentInvitationResponse {
     #[serde(rename = "user")]
     pub user: User,
@@ -1748,6 +2436,39 @@ pub struct SentInvitationResponse {
 
     #[serde(rename = "customUserProfile", skip_serializing_if = "Option::is_none")]
     pub custom_user_profile: Option<Profile>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct SentInvitationToContactResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "contact")]
+    pub contact: Contact,
+
+    #[serde(rename = "customUserProfile", skip_serializing_if = "Option::is_none")]
+    pub custom_user_profile: Option<Profile>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ServiceReplyAcceptedResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "connectionId")]
+    pub connection_id: String,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
@@ -1769,6 +2490,45 @@ pub struct SndFileCancelledResponse {
 
     #[serde(rename = "sndFileTransfers")]
     pub snd_file_transfers: Vec<SndFileTransfer>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct StartedConnectionToContactResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "contact")]
+    pub contact: Contact,
+
+    #[serde(rename = "customUserProfile", skip_serializing_if = "Option::is_none")]
+    pub custom_user_profile: Option<Profile>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct StartedConnectionToGroupResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "groupInfo")]
+    pub group_info: GroupInfo,
+
+    #[serde(rename = "customUserProfile", skip_serializing_if = "Option::is_none")]
+    pub custom_user_profile: Option<Profile>,
+
+    #[serde(rename = "relayResults")]
+    pub relay_results: Vec<RelayConnectionResult>,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
@@ -1901,6 +2661,21 @@ pub struct UserProfileUpdatedResponse {
 
     #[serde(rename = "updateSummary")]
     pub update_summary: UserProfileUpdateSummary,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct UserServersResponse {
+    #[serde(rename = "user")]
+    pub user: User,
+
+    #[serde(rename = "userServers")]
+    pub user_servers: Vec<UserOperatorServers>,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]

@@ -65,12 +65,12 @@ pub struct WorkerConfig {
 
     /// Maximum number of chat instances the worker thread will serve simultaneously. [`init`]
     /// returns [`CallError::Failure`] when this limit is reached. Passing `0` is valid but
-    /// prevents any chat from ever being created. Default: 20
+    /// prevents any chat from ever being created. Default: 10
     pub max_instances: usize,
 
     /// Maximum number of commands executed per chat instance per scheduling iteration. Higher
     /// values improve throughput under command bursts at the cost of increased latency for other
-    /// chat instances. Default: 3
+    /// chat instances. Default: 6
     pub max_cmds_per_iter: usize,
 
     /// Maximum number of events drained per chat instance per scheduling iteration. Higher values
@@ -83,8 +83,8 @@ impl Default for WorkerConfig {
     fn default() -> Self {
         Self {
             max_event_latency: Duration::from_secs(1),
-            max_instances: 20,
-            max_cmds_per_iter: 3,
+            max_instances: 10,
+            max_cmds_per_iter: 6,
             max_events_per_iter: 6,
         }
     }

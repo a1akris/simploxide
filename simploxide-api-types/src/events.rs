@@ -46,6 +46,9 @@ pub enum Event {
     #[serde(rename = "receivedGroupInvitation")]
     ReceivedGroupInvitation(Arc<ReceivedGroupInvitation>),
     /// Group events
+    #[serde(rename = "receivedGroupInvitationViaGroup")]
+    ReceivedGroupInvitationViaGroup(Arc<ReceivedGroupInvitationViaGroup>),
+    /// Group events
     #[serde(rename = "userJoinedGroup")]
     UserJoinedGroup(Arc<UserJoinedGroup>),
     /// Group events
@@ -133,9 +136,6 @@ pub enum Event {
     #[serde(rename = "joinedGroupMemberConnecting")]
     JoinedGroupMemberConnecting(Arc<JoinedGroupMemberConnecting>),
     /// Connection progress events
-    #[serde(rename = "sentGroupInvitation")]
-    SentGroupInvitation(Arc<SentGroupInvitation>),
-    /// Connection progress events
     #[serde(rename = "groupLinkConnecting")]
     GroupLinkConnecting(Arc<GroupLinkConnecting>),
     /// Network connection events
@@ -147,6 +147,18 @@ pub enum Event {
     /// Network connection events
     #[serde(rename = "subscriptionStatus")]
     SubscriptionStatus(Arc<SubscriptionStatus>),
+    /// Service events
+    #[serde(rename = "serviceRequest")]
+    ServiceRequest(Arc<ServiceRequest>),
+    /// Service events
+    #[serde(rename = "serviceReplySent")]
+    ServiceReplySent(Arc<ServiceReplySent>),
+    /// Remote control events
+    #[serde(rename = "remoteCtrlSessionCode")]
+    RemoteCtrlSessionCode(Arc<RemoteCtrlSessionCode>),
+    /// Remote control events
+    #[serde(rename = "remoteCtrlStopped")]
+    RemoteCtrlStopped(Arc<RemoteCtrlStopped>),
     /// Error events
     #[serde(rename = "messageError")]
     MessageError(Arc<MessageError>),
@@ -176,6 +188,7 @@ impl Event {
             Self::GroupChatItemsDeleted(_ev) => Some(_ev.user.user_id),
             Self::ChatItemsStatusesUpdated(_ev) => Some(_ev.user.user_id),
             Self::ReceivedGroupInvitation(_ev) => Some(_ev.user.user_id),
+            Self::ReceivedGroupInvitationViaGroup(_ev) => Some(_ev.user.user_id),
             Self::UserJoinedGroup(_ev) => Some(_ev.user.user_id),
             Self::GroupUpdated(_ev) => Some(_ev.user.user_id),
             Self::JoinedGroupMember(_ev) => Some(_ev.user.user_id),
@@ -205,11 +218,14 @@ impl Event {
             Self::ContactConnecting(_ev) => Some(_ev.user.user_id),
             Self::BusinessLinkConnecting(_ev) => Some(_ev.user.user_id),
             Self::JoinedGroupMemberConnecting(_ev) => Some(_ev.user.user_id),
-            Self::SentGroupInvitation(_ev) => Some(_ev.user.user_id),
             Self::GroupLinkConnecting(_ev) => Some(_ev.user.user_id),
             Self::HostConnected(_ev) => None,
             Self::HostDisconnected(_ev) => None,
             Self::SubscriptionStatus(_ev) => None,
+            Self::ServiceRequest(_ev) => Some(_ev.user.user_id),
+            Self::ServiceReplySent(_ev) => None,
+            Self::RemoteCtrlSessionCode(_ev) => None,
+            Self::RemoteCtrlStopped(_ev) => None,
             Self::MessageError(_ev) => Some(_ev.user.user_id),
             Self::ChatError(_ev) => None,
             Self::ChatErrors(_ev) => None,
@@ -234,6 +250,7 @@ impl Event {
             Self::GroupChatItemsDeleted(_) => EventKind::GroupChatItemsDeleted,
             Self::ChatItemsStatusesUpdated(_) => EventKind::ChatItemsStatusesUpdated,
             Self::ReceivedGroupInvitation(_) => EventKind::ReceivedGroupInvitation,
+            Self::ReceivedGroupInvitationViaGroup(_) => EventKind::ReceivedGroupInvitationViaGroup,
             Self::UserJoinedGroup(_) => EventKind::UserJoinedGroup,
             Self::GroupUpdated(_) => EventKind::GroupUpdated,
             Self::JoinedGroupMember(_) => EventKind::JoinedGroupMember,
@@ -263,11 +280,14 @@ impl Event {
             Self::ContactConnecting(_) => EventKind::ContactConnecting,
             Self::BusinessLinkConnecting(_) => EventKind::BusinessLinkConnecting,
             Self::JoinedGroupMemberConnecting(_) => EventKind::JoinedGroupMemberConnecting,
-            Self::SentGroupInvitation(_) => EventKind::SentGroupInvitation,
             Self::GroupLinkConnecting(_) => EventKind::GroupLinkConnecting,
             Self::HostConnected(_) => EventKind::HostConnected,
             Self::HostDisconnected(_) => EventKind::HostDisconnected,
             Self::SubscriptionStatus(_) => EventKind::SubscriptionStatus,
+            Self::ServiceRequest(_) => EventKind::ServiceRequest,
+            Self::ServiceReplySent(_) => EventKind::ServiceReplySent,
+            Self::RemoteCtrlSessionCode(_) => EventKind::RemoteCtrlSessionCode,
+            Self::RemoteCtrlStopped(_) => EventKind::RemoteCtrlStopped,
             Self::MessageError(_) => EventKind::MessageError,
             Self::ChatError(_) => EventKind::ChatError,
             Self::ChatErrors(_) => EventKind::ChatErrors,
@@ -291,6 +311,7 @@ pub enum EventKind {
     GroupChatItemsDeleted,
     ChatItemsStatusesUpdated,
     ReceivedGroupInvitation,
+    ReceivedGroupInvitationViaGroup,
     UserJoinedGroup,
     GroupUpdated,
     JoinedGroupMember,
@@ -320,11 +341,14 @@ pub enum EventKind {
     ContactConnecting,
     BusinessLinkConnecting,
     JoinedGroupMemberConnecting,
-    SentGroupInvitation,
     GroupLinkConnecting,
     HostConnected,
     HostDisconnected,
     SubscriptionStatus,
+    ServiceRequest,
+    ServiceReplySent,
+    RemoteCtrlSessionCode,
+    RemoteCtrlStopped,
     MessageError,
     ChatError,
     ChatErrors,
@@ -332,7 +356,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const COUNT: usize = 51;
+    pub const COUNT: usize = 55;
 
     pub fn as_usize(&self) -> usize {
         match self {
@@ -349,44 +373,48 @@ impl EventKind {
             Self::GroupChatItemsDeleted => 10,
             Self::ChatItemsStatusesUpdated => 11,
             Self::ReceivedGroupInvitation => 12,
-            Self::UserJoinedGroup => 13,
-            Self::GroupUpdated => 14,
-            Self::JoinedGroupMember => 15,
-            Self::MemberRole => 16,
-            Self::DeletedMember => 17,
-            Self::LeftMember => 18,
-            Self::DeletedMemberUser => 19,
-            Self::GroupDeleted => 20,
-            Self::ConnectedToGroupMember => 21,
-            Self::MemberAcceptedByOther => 22,
-            Self::MemberBlockedForAll => 23,
-            Self::GroupMemberUpdated => 24,
-            Self::GroupLinkDataUpdated => 25,
-            Self::GroupRelayUpdated => 26,
-            Self::RcvFileDescrReady => 27,
-            Self::RcvFileComplete => 28,
-            Self::SndFileCompleteXftp => 29,
-            Self::RcvFileStart => 30,
-            Self::RcvFileSndCancelled => 31,
-            Self::RcvFileAccepted => 32,
-            Self::RcvFileError => 33,
-            Self::RcvFileWarning => 34,
-            Self::SndFileError => 35,
-            Self::SndFileWarning => 36,
-            Self::AcceptingContactRequest => 37,
-            Self::AcceptingBusinessRequest => 38,
-            Self::ContactConnecting => 39,
-            Self::BusinessLinkConnecting => 40,
-            Self::JoinedGroupMemberConnecting => 41,
-            Self::SentGroupInvitation => 42,
+            Self::ReceivedGroupInvitationViaGroup => 13,
+            Self::UserJoinedGroup => 14,
+            Self::GroupUpdated => 15,
+            Self::JoinedGroupMember => 16,
+            Self::MemberRole => 17,
+            Self::DeletedMember => 18,
+            Self::LeftMember => 19,
+            Self::DeletedMemberUser => 20,
+            Self::GroupDeleted => 21,
+            Self::ConnectedToGroupMember => 22,
+            Self::MemberAcceptedByOther => 23,
+            Self::MemberBlockedForAll => 24,
+            Self::GroupMemberUpdated => 25,
+            Self::GroupLinkDataUpdated => 26,
+            Self::GroupRelayUpdated => 27,
+            Self::RcvFileDescrReady => 28,
+            Self::RcvFileComplete => 29,
+            Self::SndFileCompleteXftp => 30,
+            Self::RcvFileStart => 31,
+            Self::RcvFileSndCancelled => 32,
+            Self::RcvFileAccepted => 33,
+            Self::RcvFileError => 34,
+            Self::RcvFileWarning => 35,
+            Self::SndFileError => 36,
+            Self::SndFileWarning => 37,
+            Self::AcceptingContactRequest => 38,
+            Self::AcceptingBusinessRequest => 39,
+            Self::ContactConnecting => 40,
+            Self::BusinessLinkConnecting => 41,
+            Self::JoinedGroupMemberConnecting => 42,
             Self::GroupLinkConnecting => 43,
             Self::HostConnected => 44,
             Self::HostDisconnected => 45,
             Self::SubscriptionStatus => 46,
-            Self::MessageError => 47,
-            Self::ChatError => 48,
-            Self::ChatErrors => 49,
-            Self::Undocumented => 50,
+            Self::ServiceRequest => 47,
+            Self::ServiceReplySent => 48,
+            Self::RemoteCtrlSessionCode => 49,
+            Self::RemoteCtrlStopped => 50,
+            Self::MessageError => 51,
+            Self::ChatError => 52,
+            Self::ChatErrors => 53,
+            Self::Undocumented => 54,
         }
     }
     pub fn from_type_str(type_str: &str) -> Self {
@@ -404,6 +432,7 @@ impl EventKind {
             "groupChatItemsDeleted" => Self::GroupChatItemsDeleted,
             "chatItemsStatusesUpdated" => Self::ChatItemsStatusesUpdated,
             "receivedGroupInvitation" => Self::ReceivedGroupInvitation,
+            "receivedGroupInvitationViaGroup" => Self::ReceivedGroupInvitationViaGroup,
             "userJoinedGroup" => Self::UserJoinedGroup,
             "groupUpdated" => Self::GroupUpdated,
             "joinedGroupMember" => Self::JoinedGroupMember,
@@ -433,11 +462,14 @@ impl EventKind {
             "contactConnecting" => Self::ContactConnecting,
             "businessLinkConnecting" => Self::BusinessLinkConnecting,
             "joinedGroupMemberConnecting" => Self::JoinedGroupMemberConnecting,
-            "sentGroupInvitation" => Self::SentGroupInvitation,
             "groupLinkConnecting" => Self::GroupLinkConnecting,
             "hostConnected" => Self::HostConnected,
             "hostDisconnected" => Self::HostDisconnected,
             "subscriptionStatus" => Self::SubscriptionStatus,
+            "serviceRequest" => Self::ServiceRequest,
+            "serviceReplySent" => Self::ServiceReplySent,
+            "remoteCtrlSessionCode" => Self::RemoteCtrlSessionCode,
+            "remoteCtrlStopped" => Self::RemoteCtrlStopped,
             "messageError" => Self::MessageError,
             "chatError" => Self::ChatError,
             "chatErrors" => Self::ChatErrors,
@@ -1014,6 +1046,56 @@ impl EventData for ReceivedGroupInvitation {
     }
     fn into_event(self: Arc<Self>) -> Event {
         Event::ReceivedGroupInvitation(self)
+    }
+}
+
+/// ### Group events
+///
+/// Bots may use these events to manage users' groups and business address groups.
+///
+/// *Please note*: programming groups is more complex than programming direct connections
+///
+/// ----
+///
+/// Received group invitation from member of another group.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ReceivedGroupInvitationViaGroup {
+    #[serde(rename = "user")]
+    pub user: crate::User,
+
+    #[serde(rename = "groupInfo")]
+    pub group_info: crate::GroupInfo,
+
+    #[serde(rename = "viaGroupInfo")]
+    pub via_group_info: crate::GroupInfo,
+
+    #[serde(rename = "viaMember")]
+    pub via_member: crate::GroupMember,
+
+    #[serde(rename = "fromMemberRole")]
+    pub from_member_role: crate::GroupMemberRole,
+
+    #[serde(rename = "memberRole")]
+    pub member_role: crate::GroupMemberRole,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+impl EventData for ReceivedGroupInvitationViaGroup {
+    const KIND: EventKind = EventKind::ReceivedGroupInvitationViaGroup;
+    fn from_event(ev: Event) -> Result<Arc<Self>, Event> {
+        if let Event::ReceivedGroupInvitationViaGroup(data) = ev {
+            Ok(data)
+        } else {
+            Err(ev)
+        }
+    }
+    fn into_event(self: Arc<Self>) -> Event {
+        Event::ReceivedGroupInvitationViaGroup(self)
     }
 }
 
@@ -2299,48 +2381,6 @@ impl EventData for JoinedGroupMemberConnecting {
 ///
 /// ----
 ///
-/// Sent when another user joins group via bot's link.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "bon", derive(::bon::Builder))]
-#[cfg_attr(feature = "bon", builder(on(String, into)))]
-pub struct SentGroupInvitation {
-    #[serde(rename = "user")]
-    pub user: crate::User,
-
-    #[serde(rename = "groupInfo")]
-    pub group_info: crate::GroupInfo,
-
-    #[serde(rename = "contact")]
-    pub contact: crate::Contact,
-
-    #[serde(rename = "member")]
-    pub member: crate::GroupMember,
-
-    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
-    #[cfg_attr(feature = "bon", builder(default))]
-    pub undocumented: JsonObject,
-}
-
-impl EventData for SentGroupInvitation {
-    const KIND: EventKind = EventKind::SentGroupInvitation;
-    fn from_event(ev: Event) -> Result<Arc<Self>, Event> {
-        if let Event::SentGroupInvitation(data) = ev {
-            Ok(data)
-        } else {
-            Err(ev)
-        }
-    }
-    fn into_event(self: Arc<Self>) -> Event {
-        Event::SentGroupInvitation(self)
-    }
-}
-
-/// ### Connection progress events
-///
-/// Bots may use these events to track progress of connections for monitoring or debugging.
-///
-/// ----
-///
 /// Sent when bot joins group via another user link.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
@@ -2479,6 +2519,159 @@ impl EventData for SubscriptionStatus {
     }
     fn into_event(self: Arc<Self>) -> Event {
         Event::SubscriptionStatus(self)
+    }
+}
+
+/// ### Service events
+///
+/// Bots with a double ratchet address, started with service request processing enabled, can answer service requests - a single request with a single response (RPC).
+///
+/// ----
+///
+/// Service request received.
+///
+/// The request needs to be answered using [ApiSendServiceResponse] command.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ServiceRequest {
+    #[serde(rename = "user")]
+    pub user: crate::User,
+
+    #[serde(rename = "requestId")]
+    pub request_id: String,
+
+    #[serde(rename = "signerKey", skip_serializing_if = "Option::is_none")]
+    pub signer_key: Option<String>,
+
+    #[serde(rename = "requestData")]
+    pub request_data: JsonObject,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+impl EventData for ServiceRequest {
+    const KIND: EventKind = EventKind::ServiceRequest;
+    fn from_event(ev: Event) -> Result<Arc<Self>, Event> {
+        if let Event::ServiceRequest(data) = ev {
+            Ok(data)
+        } else {
+            Err(ev)
+        }
+    }
+    fn into_event(self: Arc<Self>) -> Event {
+        Event::ServiceRequest(self)
+    }
+}
+
+/// ### Service events
+///
+/// Bots with a double ratchet address, started with service request processing enabled, can answer service requests - a single request with a single response (RPC).
+///
+/// ----
+///
+/// Service reply was sent (delivered to the server).
+///
+/// Correlate `connectionId` with the connection ID from the response to [ApiSendServiceResponse] to learn when the reply is delivered.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ServiceReplySent {
+    #[serde(rename = "connectionId")]
+    pub connection_id: String,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+impl EventData for ServiceReplySent {
+    const KIND: EventKind = EventKind::ServiceReplySent;
+    fn from_event(ev: Event) -> Result<Arc<Self>, Event> {
+        if let Event::ServiceReplySent(data) = ev {
+            Ok(data)
+        } else {
+            Err(ev)
+        }
+    }
+    fn into_event(self: Arc<Self>) -> Event {
+        Event::ServiceReplySent(self)
+    }
+}
+
+/// ### Remote control events
+///
+/// Bots that act as remote control hosts receive these events during the remote control session lifecycle.
+///
+/// ----
+///
+/// Remote controller session code ready for verification.
+///
+/// Use [VerifyRemoteCtrlSession] to complete the connection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct RemoteCtrlSessionCode {
+    #[serde(rename = "remoteCtrl_", skip_serializing_if = "Option::is_none")]
+    pub remote_ctrl: Option<crate::RemoteCtrlInfo>,
+
+    #[serde(rename = "sessionCode")]
+    pub session_code: String,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+impl EventData for RemoteCtrlSessionCode {
+    const KIND: EventKind = EventKind::RemoteCtrlSessionCode;
+    fn from_event(ev: Event) -> Result<Arc<Self>, Event> {
+        if let Event::RemoteCtrlSessionCode(data) = ev {
+            Ok(data)
+        } else {
+            Err(ev)
+        }
+    }
+    fn into_event(self: Arc<Self>) -> Event {
+        Event::RemoteCtrlSessionCode(self)
+    }
+}
+
+/// ### Remote control events
+///
+/// Bots that act as remote control hosts receive these events during the remote control session lifecycle.
+///
+/// ----
+///
+/// Remote controller session stopped.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct RemoteCtrlStopped {
+    #[serde(rename = "rcsState")]
+    pub rcs_state: crate::RemoteCtrlSessionState,
+
+    #[serde(rename = "rcStopReason")]
+    pub rc_stop_reason: crate::RemoteCtrlStopReason,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+impl EventData for RemoteCtrlStopped {
+    const KIND: EventKind = EventKind::RemoteCtrlStopped;
+    fn from_event(ev: Event) -> Result<Arc<Self>, Event> {
+        if let Event::RemoteCtrlStopped(data) = ev {
+            Ok(data)
+        } else {
+            Err(ev)
+        }
+    }
+    fn into_event(self: Arc<Self>) -> Event {
+        Event::RemoteCtrlStopped(self)
     }
 }
 

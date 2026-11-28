@@ -15,17 +15,16 @@
 //! ```
 
 use simploxide_api_types::{
-    JsonObject,
-    client_api::{BadResponseError, ClientApi, ExtractResponse as _},
+    client_api::{BadResponseError, ClientApi},
     events::{Event, EventKind},
 };
 use tokio::sync::oneshot;
 
 use std::sync::Mutex;
 
-use crate::{Hook, util::TypeField};
+use crate::Hook;
 
-type Slot = Mutex<Option<oneshot::Sender<Result<String, JsonObject>>>>;
+type Slot = Mutex<Option<oneshot::Sender<Result<String, BadResponseError>>>>;
 
 /// Can be obtained via [`EventStream::hook_remote_control`](crate::EventStream::hook_remote_control).
 pub struct CtrlHandle {
@@ -65,7 +64,7 @@ impl CtrlHandle {
         res
     }
 
-    fn emit(&self, value: Result<String, JsonObject>) {
+    fn emit(&self, value: Result<String, BadResponseError>) {
         if let Ok(mut slot) = self.slot.lock()
             && let Some(sender) = slot.take()
         {
@@ -76,25 +75,21 @@ impl CtrlHandle {
 
 impl Hook for CtrlHandle {
     fn should_intercept(&self, kind: EventKind) -> bool {
-        kind == EventKind::Undocumented
+        matches!(
+            kind,
+            EventKind::RemoteCtrlSessionCode | EventKind::RemoteCtrlStopped
+        )
     }
 
     fn intercept_event(&self, event: Event) {
-        // println!("CRC hook got event: {event:#?}");
-
-        let Event::Undocumented(ref obj) = event else {
-            return;
-        };
-
-        match obj.get("type").and_then(|v| v.as_str()) {
-            Some("remoteCtrlSessionCode") => {
-                match obj.get("sessionCode").and_then(|v| v.as_str()) {
-                    Some(code) => self.emit(Ok(code.to_owned())),
-                    None => self.emit(Err(obj.clone())),
-                }
+        match event {
+            Event::RemoteCtrlSessionCode(ev) => {
+                self.emit(Ok(ev.session_code.clone()));
             }
-            Some("remoteCtrlStopped") => {
-                self.emit(Err(obj.clone()));
+            Event::RemoteCtrlStopped(ev) => {
+                let json = serde_json::to_value(ev.as_ref())
+                    .unwrap_or_else(|_| serde_json::json!({"type": "remoteCtrlStopped"}));
+                self.emit(Err(BadResponseError::Undocumented(json)));
             }
             _ => (),
         }
@@ -104,40 +99,23 @@ impl Hook for CtrlHandle {
 async fn try_accept<C: ClientApi>(
     client: &C,
     link: &str,
-    rx: oneshot::Receiver<Result<String, JsonObject>>,
+    rx: oneshot::Receiver<Result<String, BadResponseError>>,
 ) -> Result<(), CtrlError<C::Error>> {
-    let raw = client
-        .send_raw(format!("/crc {link}"))
+    client
+        .connect_remote_ctrl(link.to_owned())
         .await
         .map_err(CtrlError::Api)?;
-
-    check_tag::<C>(&raw, "remoteCtrlConnecting")?;
 
     let code = rx
         .await
         .map_err(|_| CtrlError::EventStreamClosed)?
-        .map_err(|obj| CtrlError::BadResponse(BadResponseError::Undocumented(obj)))?;
+        .map_err(CtrlError::BadResponse)?;
 
-    let raw = client
-        .send_raw(format!("/verify remote ctrl {code}"))
+    client
+        .verify_remote_ctrl_session(code)
         .await
         .map_err(CtrlError::Api)?;
 
-    check_tag::<C>(&raw, "remoteCtrlConnected")?;
-    Ok(())
-}
-
-fn check_tag<C: ClientApi>(raw: &str, expected: &str) -> Result<(), CtrlError<C::Error>> {
-    let shape: C::ResponseShape<'_, TypeField<'_>> = serde_json::from_str(raw)
-        .map_err(|e| CtrlError::BadResponse(BadResponseError::InvalidJson(e)))?;
-
-    let tag = shape.extract_response().map_err(CtrlError::BadResponse)?;
-
-    if tag.typ != expected {
-        return Err(CtrlError::BadResponse(BadResponseError::Undocumented(
-            serde_json::json!({"expected": expected, "got": tag.typ}),
-        )));
-    }
     Ok(())
 }
 

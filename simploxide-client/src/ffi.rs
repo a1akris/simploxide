@@ -341,6 +341,7 @@ impl FfiBotBuilder {
         init_with_config(default_user, self.db_opts, self.worker_config).map_err(BotInitError::Init)
     }
 
+    #[cfg(feature = "farm")]
     fn display_name(&self) -> String {
         self.default_user
             .as_ref()

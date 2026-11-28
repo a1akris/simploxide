@@ -97,5 +97,5 @@ clean:
 	rm -f libsimplex.a libsqlcipher.a sqlite3.h .simplex-symbols.txt
 
 
-veryclean: clean
+cleanall: clean
 	rm -rf $(STORE_DIR) $(DIST_DIR) direct-sqlcipher/

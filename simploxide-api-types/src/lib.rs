@@ -96,8 +96,27 @@ pub struct AddressSettings {
     #[serde(rename = "autoAccept", skip_serializing_if = "Option::is_none")]
     pub auto_accept: Option<AutoAccept>,
 
+    #[serde(rename = "chatLayout", skip_serializing_if = "Option::is_none")]
+    pub chat_layout: Option<ChatLayout>,
+
     #[serde(rename = "autoReply", skip_serializing_if = "Option::is_none")]
     pub auto_reply: Option<MsgContent>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+/// Remote controller app version range (min and max as version strings).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct AppVersionRange {
+    #[serde(rename = "minVersion")]
+    pub min_version: String,
+
+    #[serde(rename = "maxVersion")]
+    pub max_version: String,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
@@ -123,8 +142,8 @@ pub struct BadgeInfo {
     #[serde(rename = "badgeType")]
     pub badge_type: BadgeType,
 
-    #[serde(rename = "badgeExpiry", skip_serializing_if = "Option::is_none")]
-    pub badge_expiry: Option<UtcTime>,
+    #[serde(rename = "badgeExpiry")]
+    pub badge_expiry: UtcTime,
 
     #[serde(rename = "badgeExtra")]
     pub badge_extra: String,
@@ -184,6 +203,235 @@ pub enum BadgeType {
     Legend,
     #[serde(rename = "investor")]
     Investor,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub enum BlockToken {
+    #[serde(rename = "lineBreak")]
+    LineBreak,
+    #[serde(rename = "softBreak")]
+    SoftBreak,
+    #[serde(rename = "hardBreak")]
+    HardBreak,
+    #[serde(rename = "paragraphBreak")]
+    ParagraphBreak {
+        #[serde(
+            rename = "lineBreaks",
+            deserialize_with = "deserialize_number_from_string"
+        )]
+        line_breaks: i32,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "indent")]
+    Indent,
+    #[serde(rename = "headingMark")]
+    HeadingMark {
+        #[serde(rename = "level", deserialize_with = "deserialize_number_from_string")]
+        level: i32,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "headingClose")]
+    HeadingClose,
+    #[serde(rename = "headingUnderline")]
+    HeadingUnderline {
+        #[serde(rename = "level", deserialize_with = "deserialize_number_from_string")]
+        level: i32,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "listMark")]
+    ListMark {
+        #[serde(rename = "number", skip_serializing_if = "Option::is_none")]
+        number: Option<String>,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "quoteMark")]
+    QuoteMark,
+    #[serde(rename = "fenceMark")]
+    FenceMark {
+        #[serde(rename = "language", skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "rowMark")]
+    RowMark,
+    #[serde(rename = "cellMark")]
+    CellMark,
+    #[serde(rename = "delimiterRow")]
+    DelimiterRow {
+        #[serde(rename = "columns")]
+        columns: Vec<TableAlign>,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "ruleMark")]
+    RuleMark,
+    #[serde(untagged)]
+    Undocumented(JsonObject),
+}
+
+impl BlockToken {
+    pub fn make_line_break() -> Self {
+        Self::LineBreak
+    }
+
+    pub fn make_soft_break() -> Self {
+        Self::SoftBreak
+    }
+
+    pub fn make_hard_break() -> Self {
+        Self::HardBreak
+    }
+
+    pub fn make_paragraph_break(line_breaks: i32) -> Self {
+        Self::ParagraphBreak {
+            line_breaks,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_indent() -> Self {
+        Self::Indent
+    }
+
+    pub fn make_heading_mark(level: i32) -> Self {
+        Self::HeadingMark {
+            level,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_heading_close() -> Self {
+        Self::HeadingClose
+    }
+
+    pub fn make_heading_underline(level: i32) -> Self {
+        Self::HeadingUnderline {
+            level,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_list_mark(number: Option<String>) -> Self {
+        Self::ListMark {
+            number,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_quote_mark() -> Self {
+        Self::QuoteMark
+    }
+
+    pub fn make_fence_mark(language: Option<String>) -> Self {
+        Self::FenceMark {
+            language,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_row_mark() -> Self {
+        Self::RowMark
+    }
+
+    pub fn make_cell_mark() -> Self {
+        Self::CellMark
+    }
+
+    pub fn make_delimiter_row(columns: Vec<TableAlign>) -> Self {
+        Self::DelimiterRow {
+            columns,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_rule_mark() -> Self {
+        Self::RuleMark
+    }
+}
+
+impl BlockToken {
+    pub fn is_line_break(&self) -> bool {
+        matches!(self, Self::LineBreak)
+    }
+    pub fn is_soft_break(&self) -> bool {
+        matches!(self, Self::SoftBreak)
+    }
+    pub fn is_hard_break(&self) -> bool {
+        matches!(self, Self::HardBreak)
+    }
+    pub fn paragraph_break(&self) -> Option<&i32> {
+        if let Self::ParagraphBreak { line_breaks, .. } = self {
+            Some(line_breaks)
+        } else {
+            None
+        }
+    }
+    pub fn is_indent(&self) -> bool {
+        matches!(self, Self::Indent)
+    }
+    pub fn heading_mark(&self) -> Option<&i32> {
+        if let Self::HeadingMark { level, .. } = self {
+            Some(level)
+        } else {
+            None
+        }
+    }
+    pub fn is_heading_close(&self) -> bool {
+        matches!(self, Self::HeadingClose)
+    }
+    pub fn heading_underline(&self) -> Option<&i32> {
+        if let Self::HeadingUnderline { level, .. } = self {
+            Some(level)
+        } else {
+            None
+        }
+    }
+    pub fn list_mark(&self) -> Option<&Option<String>> {
+        if let Self::ListMark { number, .. } = self {
+            Some(number)
+        } else {
+            None
+        }
+    }
+    pub fn is_quote_mark(&self) -> bool {
+        matches!(self, Self::QuoteMark)
+    }
+    pub fn fence_mark(&self) -> Option<&Option<String>> {
+        if let Self::FenceMark { language, .. } = self {
+            Some(language)
+        } else {
+            None
+        }
+    }
+    pub fn is_row_mark(&self) -> bool {
+        matches!(self, Self::RowMark)
+    }
+    pub fn is_cell_mark(&self) -> bool {
+        matches!(self, Self::CellMark)
+    }
+    pub fn delimiter_row(&self) -> Option<&Vec<TableAlign>> {
+        if let Self::DelimiterRow { columns, .. } = self {
+            Some(columns)
+        } else {
+            None
+        }
+    }
+    pub fn is_rule_mark(&self) -> bool {
+        matches!(self, Self::RuleMark)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1505,6 +1753,12 @@ pub struct CIFile {
     #[serde(rename = "fileProtocol")]
     pub file_protocol: FileProtocol,
 
+    #[serde(rename = "fileExpires", skip_serializing_if = "Option::is_none")]
+    pub file_expires: Option<UtcTime>,
+
+    #[serde(rename = "fileProhibited", skip_serializing_if = "Option::is_none")]
+    pub file_prohibited: Option<FileProhibited>,
+
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
     pub undocumented: JsonObject,
@@ -1852,6 +2106,41 @@ pub enum CIForwardedFrom {
         )]
         chat_item_id: Option<i64>,
 
+        #[serde(rename = "memberId", skip_serializing_if = "Option::is_none")]
+        member_id: Option<String>,
+
+        #[serde(rename = "sharedMsgId_", skip_serializing_if = "Option::is_none")]
+        shared_msg_id: Option<String>,
+
+        #[serde(rename = "groupType", skip_serializing_if = "Option::is_none")]
+        group_type: Option<GroupType>,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "groupLink")]
+    GroupLink {
+        #[serde(rename = "chatName")]
+        chat_name: String,
+
+        #[serde(rename = "msgDir")]
+        msg_dir: MsgDirection,
+
+        #[serde(rename = "groupLink")]
+        group_link: String,
+
+        #[serde(rename = "publicGroupId")]
+        public_group_id: String,
+
+        #[serde(rename = "memberId", skip_serializing_if = "Option::is_none")]
+        member_id: Option<String>,
+
+        #[serde(rename = "sharedMsgId")]
+        shared_msg_id: String,
+
+        #[serde(rename = "groupType", skip_serializing_if = "Option::is_none")]
+        group_type: Option<GroupType>,
+
         #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
         undocumented: JsonObject,
     },
@@ -1884,12 +2173,39 @@ impl CIForwardedFrom {
         msg_dir: MsgDirection,
         group_id: Option<i64>,
         chat_item_id: Option<i64>,
+        member_id: Option<String>,
+        shared_msg_id: Option<String>,
+        group_type: Option<GroupType>,
     ) -> Self {
         Self::Group {
             chat_name,
             msg_dir,
             group_id,
             chat_item_id,
+            member_id,
+            shared_msg_id,
+            group_type,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_group_link(
+        chat_name: String,
+        msg_dir: MsgDirection,
+        group_link: String,
+        public_group_id: String,
+        member_id: Option<String>,
+        shared_msg_id: String,
+        group_type: Option<GroupType>,
+    ) -> Self {
+        Self::GroupLink {
+            chat_name,
+            msg_dir,
+            group_link,
+            public_group_id,
+            member_id,
+            shared_msg_id,
+            group_type,
             undocumented: Default::default(),
         }
     }
@@ -1924,6 +2240,9 @@ impl CIForwardedFrom {
             msg_dir,
             group_id,
             chat_item_id,
+            member_id,
+            shared_msg_id,
+            group_type,
             ..
         } = self
         {
@@ -1932,6 +2251,34 @@ impl CIForwardedFrom {
                 msg_dir,
                 group_id,
                 chat_item_id,
+                member_id,
+                shared_msg_id,
+                group_type,
+            })
+        } else {
+            None
+        }
+    }
+    pub fn group_link(&self) -> Option<CIForwardedFromGroupLinkRef<'_>> {
+        if let Self::GroupLink {
+            chat_name,
+            msg_dir,
+            group_link,
+            public_group_id,
+            member_id,
+            shared_msg_id,
+            group_type,
+            ..
+        } = self
+        {
+            Some(CIForwardedFromGroupLinkRef {
+                chat_name,
+                msg_dir,
+                group_link,
+                public_group_id,
+                member_id,
+                shared_msg_id,
+                group_type,
             })
         } else {
             None
@@ -1951,6 +2298,19 @@ pub struct CIForwardedFromGroupRef<'a> {
     pub msg_dir: &'a MsgDirection,
     pub group_id: &'a Option<i64>,
     pub chat_item_id: &'a Option<i64>,
+    pub member_id: &'a Option<String>,
+    pub shared_msg_id: &'a Option<String>,
+    pub group_type: &'a Option<GroupType>,
+}
+#[derive(Clone, Copy)]
+pub struct CIForwardedFromGroupLinkRef<'a> {
+    pub chat_name: &'a String,
+    pub msg_dir: &'a MsgDirection,
+    pub group_link: &'a String,
+    pub public_group_id: &'a String,
+    pub member_id: &'a Option<String>,
+    pub shared_msg_id: &'a String,
+    pub group_type: &'a Option<GroupType>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2136,6 +2496,9 @@ pub struct CIQuote {
 
     #[serde(rename = "formattedText", skip_serializing_if = "Option::is_none")]
     pub formatted_text: Option<Vec<FormattedText>>,
+
+    #[serde(rename = "markdownBlocks", skip_serializing_if = "Option::is_none")]
+    pub markdown_blocks: Option<Vec<MarkdownBlock>>,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
@@ -2749,6 +3112,9 @@ pub struct ChatItem {
     #[serde(rename = "formattedText", skip_serializing_if = "Option::is_none")]
     pub formatted_text: Option<Vec<FormattedText>>,
 
+    #[serde(rename = "markdownBlocks", skip_serializing_if = "Option::is_none")]
+    pub markdown_blocks: Option<Vec<MarkdownBlock>>,
+
     #[serde(rename = "quotedItem", skip_serializing_if = "Option::is_none")]
     pub quoted_item: Option<CIQuote>,
 
@@ -2777,6 +3143,73 @@ pub struct ChatItemDeletion {
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
     pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ChatItemInfo {
+    #[serde(rename = "itemVersions")]
+    pub item_versions: Vec<ChatItemVersion>,
+
+    #[serde(
+        rename = "memberDeliveryStatuses",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub member_delivery_statuses: Option<Vec<MemberDeliveryStatus>>,
+
+    #[serde(
+        rename = "forwardedFromChatItem",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub forwarded_from_chat_item: Option<AChatItem>,
+
+    #[serde(rename = "fileXftpServers")]
+    pub file_xftp_servers: Vec<String>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ChatItemVersion {
+    #[serde(
+        rename = "chatItemVersionId",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub chat_item_version_id: i64,
+
+    #[serde(rename = "msgContent")]
+    pub msg_content: MsgContent,
+
+    #[serde(rename = "formattedText", skip_serializing_if = "Option::is_none")]
+    pub formatted_text: Option<Vec<FormattedText>>,
+
+    #[serde(rename = "markdownBlocks", skip_serializing_if = "Option::is_none")]
+    pub markdown_blocks: Option<Vec<MarkdownBlock>>,
+
+    #[serde(rename = "itemVersionTs")]
+    pub item_version_ts: UtcTime,
+
+    #[serde(rename = "createdAt")]
+    pub created_at: UtcTime,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ChatLayout {
+    #[default]
+    #[serde(rename = "classic")]
+    Classic,
+    #[serde(rename = "terminal")]
+    Terminal,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2848,6 +3281,233 @@ pub struct ChatListQueryFiltersRef<'a> {
     pub unread: &'a bool,
 }
 
+/// *Syntax:*
+///
+/// ```
+/// count=<count>|after=<chatItemId> count=<count>|before=<chatItemId> count=<count>|around=<chatItemId> count=<count>|initial=<count>
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub enum ChatPagination {
+    #[serde(rename = "last")]
+    Last {
+        #[serde(rename = "count", deserialize_with = "deserialize_number_from_string")]
+        count: i32,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "after")]
+    After {
+        #[serde(
+            rename = "chatItemId",
+            deserialize_with = "deserialize_number_from_string"
+        )]
+        chat_item_id: i64,
+
+        #[serde(rename = "count", deserialize_with = "deserialize_number_from_string")]
+        count: i32,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "before")]
+    Before {
+        #[serde(
+            rename = "chatItemId",
+            deserialize_with = "deserialize_number_from_string"
+        )]
+        chat_item_id: i64,
+
+        #[serde(rename = "count", deserialize_with = "deserialize_number_from_string")]
+        count: i32,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "around")]
+    Around {
+        #[serde(
+            rename = "chatItemId",
+            deserialize_with = "deserialize_number_from_string"
+        )]
+        chat_item_id: i64,
+
+        #[serde(rename = "count", deserialize_with = "deserialize_number_from_string")]
+        count: i32,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "initial")]
+    Initial {
+        #[serde(rename = "count", deserialize_with = "deserialize_number_from_string")]
+        count: i32,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(untagged)]
+    Undocumented(JsonObject),
+}
+
+impl CommandSyntax for ChatPagination {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        match self {
+            Self::Last { count, .. } => {
+                buf.push_str("count=");
+                write!(buf, "{count}").unwrap();
+            }
+            Self::After {
+                chat_item_id,
+                count,
+                ..
+            } => {
+                write!(buf, "after={chat_item_id} count={count}").unwrap();
+            }
+            Self::Before {
+                chat_item_id,
+                count,
+                ..
+            } => {
+                write!(buf, "before={chat_item_id} count={count}").unwrap();
+            }
+            Self::Around {
+                chat_item_id,
+                count,
+                ..
+            } => {
+                write!(buf, "around={chat_item_id} count={count}").unwrap();
+            }
+            Self::Initial { count, .. } => {
+                buf.push_str("initial=");
+                write!(buf, "{count}").unwrap();
+            }
+            Self::Undocumented(_) => {}
+        }
+    }
+}
+
+impl ChatPagination {
+    pub fn make_last(count: i32) -> Self {
+        Self::Last {
+            count,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_after(chat_item_id: i64, count: i32) -> Self {
+        Self::After {
+            chat_item_id,
+            count,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_before(chat_item_id: i64, count: i32) -> Self {
+        Self::Before {
+            chat_item_id,
+            count,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_around(chat_item_id: i64, count: i32) -> Self {
+        Self::Around {
+            chat_item_id,
+            count,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_initial(count: i32) -> Self {
+        Self::Initial {
+            count,
+            undocumented: Default::default(),
+        }
+    }
+}
+
+impl ChatPagination {
+    pub fn last(&self) -> Option<&i32> {
+        if let Self::Last { count, .. } = self {
+            Some(count)
+        } else {
+            None
+        }
+    }
+    pub fn after(&self) -> Option<ChatPaginationAfterRef<'_>> {
+        if let Self::After {
+            chat_item_id,
+            count,
+            ..
+        } = self
+        {
+            Some(ChatPaginationAfterRef {
+                chat_item_id,
+                count,
+            })
+        } else {
+            None
+        }
+    }
+    pub fn before(&self) -> Option<ChatPaginationBeforeRef<'_>> {
+        if let Self::Before {
+            chat_item_id,
+            count,
+            ..
+        } = self
+        {
+            Some(ChatPaginationBeforeRef {
+                chat_item_id,
+                count,
+            })
+        } else {
+            None
+        }
+    }
+    pub fn around(&self) -> Option<ChatPaginationAroundRef<'_>> {
+        if let Self::Around {
+            chat_item_id,
+            count,
+            ..
+        } = self
+        {
+            Some(ChatPaginationAroundRef {
+                chat_item_id,
+                count,
+            })
+        } else {
+            None
+        }
+    }
+    pub fn initial(&self) -> Option<&i32> {
+        if let Self::Initial { count, .. } = self {
+            Some(count)
+        } else {
+            None
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub struct ChatPaginationAfterRef<'a> {
+    pub chat_item_id: &'a i64,
+    pub count: &'a i32,
+}
+#[derive(Clone, Copy)]
+pub struct ChatPaginationBeforeRef<'a> {
+    pub chat_item_id: &'a i64,
+    pub count: &'a i32,
+}
+#[derive(Clone, Copy)]
+pub struct ChatPaginationAroundRef<'a> {
+    pub chat_item_id: &'a i64,
+    pub count: &'a i32,
+}
+
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum ChatPeerType {
@@ -2856,6 +3516,10 @@ pub enum ChatPeerType {
     Human,
     #[serde(rename = "bot")]
     Bot,
+    #[serde(rename = "business")]
+    Business,
+    #[serde(rename = "agent")]
+    Agent,
 }
 
 /// Used in API commands. Chat scope can only be passed with groups.
@@ -2971,13 +3635,13 @@ impl CommandSyntax for ChatType {
 
     fn append_command_syntax(&self, buf: &mut String) {
         match self {
-            Self::Direct => {
+            ChatType::Direct => {
                 buf.push('@');
             }
-            Self::Group => {
+            ChatType::Group => {
                 buf.push('#');
             }
-            Self::Local => {
+            ChatType::Local => {
                 buf.push('*');
             }
         }
@@ -3111,6 +3775,80 @@ pub struct ComposedMessage {
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
     pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub enum ConditionsAcceptance {
+    #[serde(rename = "accepted")]
+    Accepted {
+        #[serde(rename = "acceptedAt", skip_serializing_if = "Option::is_none")]
+        accepted_at: Option<UtcTime>,
+
+        #[serde(rename = "autoAccepted", default)]
+        auto_accepted: bool,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "required")]
+    Required {
+        #[serde(rename = "deadline", skip_serializing_if = "Option::is_none")]
+        deadline: Option<UtcTime>,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(untagged)]
+    Undocumented(JsonObject),
+}
+
+impl ConditionsAcceptance {
+    pub fn make_accepted(accepted_at: Option<UtcTime>, auto_accepted: bool) -> Self {
+        Self::Accepted {
+            accepted_at,
+            auto_accepted,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_required(deadline: Option<UtcTime>) -> Self {
+        Self::Required {
+            deadline,
+            undocumented: Default::default(),
+        }
+    }
+}
+
+impl ConditionsAcceptance {
+    pub fn accepted(&self) -> Option<ConditionsAcceptanceAcceptedRef<'_>> {
+        if let Self::Accepted {
+            accepted_at,
+            auto_accepted,
+            ..
+        } = self
+        {
+            Some(ConditionsAcceptanceAcceptedRef {
+                accepted_at,
+                auto_accepted,
+            })
+        } else {
+            None
+        }
+    }
+    pub fn required(&self) -> Option<&Option<UtcTime>> {
+        if let Self::Required { deadline, .. } = self {
+            Some(deadline)
+        } else {
+            None
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub struct ConditionsAcceptanceAcceptedRef<'a> {
+    pub accepted_at: &'a Option<UtcTime>,
+    pub auto_accepted: &'a bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3619,6 +4357,36 @@ impl ConnectionPlan {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ConnectionStats {
+    #[serde(
+        rename = "connAgentVersion",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub conn_agent_version: i32,
+
+    #[serde(rename = "rcvQueuesInfo")]
+    pub rcv_queues_info: Vec<RcvQueueInfo>,
+
+    #[serde(rename = "sndQueuesInfo")]
+    pub snd_queues_info: Vec<SndQueueInfo>,
+
+    #[serde(rename = "ratchetSyncState")]
+    pub ratchet_sync_state: RatchetSyncState,
+
+    #[serde(rename = "ratchetSyncSupported", default)]
+    pub ratchet_sync_supported: bool,
+
+    #[serde(rename = "subStatus", skip_serializing_if = "Option::is_none")]
+    pub sub_status: Option<SubscriptionStatus>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
 pub struct Contact {
     #[serde(
         rename = "contactId",
@@ -3670,6 +4438,9 @@ pub struct Contact {
     )]
     pub contact_request_id: Option<i64>,
 
+    #[serde(rename = "contactRequest", skip_serializing_if = "Option::is_none")]
+    pub contact_request: Option<UserContactRequestRef>,
+
     #[serde(
         rename = "contactGroupMemberId",
         skip_serializing_if = "Option::is_none",
@@ -3697,6 +4468,9 @@ pub struct Contact {
 
     #[serde(rename = "uiThemes", skip_serializing_if = "Option::is_none")]
     pub ui_themes: Option<UIThemeEntityOverrides>,
+
+    #[serde(rename = "chatLayout", skip_serializing_if = "Option::is_none")]
+    pub chat_layout: Option<ChatLayout>,
 
     #[serde(rename = "chatDeleted", default)]
     pub chat_deleted: bool,
@@ -3861,6 +4635,9 @@ pub struct ContactShortLinkData {
     #[serde(rename = "business", default)]
     pub business: bool,
 
+    #[serde(rename = "chatLayout", skip_serializing_if = "Option::is_none")]
+    pub chat_layout: Option<ChatLayout>,
+
     #[serde(rename = "localBadge", skip_serializing_if = "Option::is_none")]
     pub local_badge: Option<LocalBadge>,
 
@@ -3879,6 +4656,8 @@ pub enum ContactStatus {
     Deleted,
     #[serde(rename = "deletedByUser")]
     DeletedByUser,
+    #[serde(rename = "rejected")]
+    Rejected,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4051,6 +4830,25 @@ pub struct CryptoFileArgs {
     pub undocumented: JsonObject,
 }
 
+/// Remote controller application info.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct CtrlAppInfo {
+    #[serde(rename = "appVersionRange")]
+    pub app_version_range: AppVersionRange,
+
+    #[serde(rename = "deviceName")]
+    pub device_name: String,
+
+    #[serde(rename = "compression", default)]
+    pub compression: bool,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
@@ -4142,6 +4940,27 @@ pub struct FileInvitation {
     #[serde(rename = "fileDescr", skip_serializing_if = "Option::is_none")]
     pub file_descr: Option<FileDescr>,
 
+    #[serde(rename = "fileBadge", skip_serializing_if = "Option::is_none")]
+    pub file_badge: Option<BadgeProof>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct FileProhibited {
+    #[serde(
+        rename = "maxSize",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub max_size: i64,
+
+    #[serde(rename = "badgeStatus", skip_serializing_if = "Option::is_none")]
+    pub badge_status: Option<BadgeStatus>,
+
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
     pub undocumented: JsonObject,
@@ -4232,12 +5051,19 @@ pub enum FileType {
     Roster,
 }
 
+/// The format markup is a token of block Markdown syntax; its text is the syntax. The format escape is the backslash of a backslash escape. Bold singleStar: written with single stars.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 #[non_exhaustive]
 pub enum Format {
     #[serde(rename = "bold")]
-    Bold,
+    Bold {
+        #[serde(rename = "singleStar", default)]
+        single_star: bool,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
     #[serde(rename = "italic")]
     Italic,
     #[serde(rename = "strikeThrough")]
@@ -4314,13 +5140,26 @@ pub enum Format {
     Email,
     #[serde(rename = "phone")]
     Phone,
+    #[serde(rename = "escape")]
+    Escape,
+    #[serde(rename = "markup")]
+    Markup {
+        #[serde(rename = "token")]
+        token: BlockToken,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
     #[serde(untagged)]
     Undocumented(JsonObject),
 }
 
 impl Format {
-    pub fn make_bold() -> Self {
-        Self::Bold
+    pub fn make_bold(single_star: bool) -> Self {
+        Self::Bold {
+            single_star,
+            undocumented: Default::default(),
+        }
     }
 
     pub fn make_italic() -> Self {
@@ -4405,11 +5244,26 @@ impl Format {
     pub fn make_phone() -> Self {
         Self::Phone
     }
+
+    pub fn make_escape() -> Self {
+        Self::Escape
+    }
+
+    pub fn make_markup(token: BlockToken) -> Self {
+        Self::Markup {
+            token,
+            undocumented: Default::default(),
+        }
+    }
 }
 
 impl Format {
-    pub fn is_bold(&self) -> bool {
-        matches!(self, Self::Bold)
+    pub fn bold(&self) -> Option<&bool> {
+        if let Self::Bold { single_star, .. } = self {
+            Some(single_star)
+        } else {
+            None
+        }
     }
     pub fn is_italic(&self) -> bool {
         matches!(self, Self::Italic)
@@ -4496,6 +5350,16 @@ impl Format {
     }
     pub fn is_phone(&self) -> bool {
         matches!(self, Self::Phone)
+    }
+    pub fn is_escape(&self) -> bool {
+        matches!(self, Self::Escape)
+    }
+    pub fn markup(&self) -> Option<&BlockToken> {
+        if let Self::Markup { token, .. } = self {
+            Some(token)
+        } else {
+            None
+        }
     }
 }
 #[derive(Clone, Copy)]
@@ -4901,32 +5765,11 @@ pub struct GroupInfo {
     #[serde(rename = "viaGroupLinkUri", skip_serializing_if = "Option::is_none")]
     pub via_group_link_uri: Option<String>,
 
-    #[serde(rename = "groupKeys", skip_serializing_if = "Option::is_none")]
-    pub group_keys: Option<GroupKeys>,
-
     #[serde(
         rename = "groupDomainVerified",
         skip_serializing_if = "Option::is_none"
     )]
     pub group_domain_verified: Option<bool>,
-
-    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
-    #[cfg_attr(feature = "bon", builder(default))]
-    pub undocumented: JsonObject,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "bon", derive(::bon::Builder))]
-#[cfg_attr(feature = "bon", builder(on(String, into)))]
-pub struct GroupKeys {
-    #[serde(rename = "publicGroupId")]
-    pub public_group_id: String,
-
-    #[serde(rename = "groupRootKey")]
-    pub group_root_key: GroupRootKey,
-
-    #[serde(rename = "memberPrivKey")]
-    pub member_priv_key: String,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
@@ -5416,6 +6259,41 @@ pub enum GroupMemberStatus {
     Creator,
 }
 
+/// *Syntax:*
+///
+/// ```
+/// contact=<contactId> owner=<memberId>
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct GroupOwnerContact {
+    #[serde(
+        rename = "contactId",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub contact_id: i64,
+
+    #[serde(rename = "memberId")]
+    pub member_id: String,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+impl CommandSyntax for GroupOwnerContact {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("contact=");
+        write!(buf, "{}", self.contact_id).unwrap();
+        buf.push(' ');
+        buf.push_str("owner=");
+        write!(buf, "{}", self.member_id).unwrap();
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
@@ -5507,6 +6385,9 @@ pub struct GroupProfile {
     #[serde(rename = "memberAdmission", skip_serializing_if = "Option::is_none")]
     pub member_admission: Option<GroupMemberAdmission>,
 
+    #[serde(rename = "chatLayout", skip_serializing_if = "Option::is_none")]
+    pub chat_layout: Option<ChatLayout>,
+
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
     pub undocumented: JsonObject,
@@ -5546,63 +6427,6 @@ pub struct GroupRelay {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
-#[non_exhaustive]
-pub enum GroupRootKey {
-    #[serde(rename = "private")]
-    Private {
-        #[serde(rename = "rootPrivKey")]
-        root_priv_key: String,
-
-        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
-        undocumented: JsonObject,
-    },
-    #[serde(rename = "public")]
-    Public {
-        #[serde(rename = "rootPubKey")]
-        root_pub_key: String,
-
-        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
-        undocumented: JsonObject,
-    },
-    #[serde(untagged)]
-    Undocumented(JsonObject),
-}
-
-impl GroupRootKey {
-    pub fn make_private(root_priv_key: String) -> Self {
-        Self::Private {
-            root_priv_key,
-            undocumented: Default::default(),
-        }
-    }
-
-    pub fn make_public(root_pub_key: String) -> Self {
-        Self::Public {
-            root_pub_key,
-            undocumented: Default::default(),
-        }
-    }
-}
-
-impl GroupRootKey {
-    pub fn private(&self) -> Option<&String> {
-        if let Self::Private { root_priv_key, .. } = self {
-            Some(root_priv_key)
-        } else {
-            None
-        }
-    }
-    pub fn public(&self) -> Option<&String> {
-        if let Self::Public { root_pub_key, .. } = self {
-            Some(root_pub_key)
-        } else {
-            None
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
 pub struct GroupShortLinkData {
@@ -5633,6 +6457,146 @@ pub struct GroupShortLinkInfo {
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
     pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub enum GroupSndStatus {
+    #[serde(rename = "new")]
+    New,
+    #[serde(rename = "forwarded")]
+    Forwarded,
+    #[serde(rename = "inactive")]
+    Inactive,
+    #[serde(rename = "sent")]
+    Sent,
+    #[serde(rename = "rcvd")]
+    Rcvd {
+        #[serde(rename = "msgRcptStatus")]
+        msg_rcpt_status: MsgReceiptStatus,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "error")]
+    Error {
+        #[serde(rename = "agentError")]
+        agent_error: SndError,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "warning")]
+    Warning {
+        #[serde(rename = "agentError")]
+        agent_error: SndError,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "invalid")]
+    Invalid {
+        #[serde(rename = "text")]
+        text: String,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(untagged)]
+    Undocumented(JsonObject),
+}
+
+impl GroupSndStatus {
+    pub fn make_new() -> Self {
+        Self::New
+    }
+
+    pub fn make_forwarded() -> Self {
+        Self::Forwarded
+    }
+
+    pub fn make_inactive() -> Self {
+        Self::Inactive
+    }
+
+    pub fn make_sent() -> Self {
+        Self::Sent
+    }
+
+    pub fn make_rcvd(msg_rcpt_status: MsgReceiptStatus) -> Self {
+        Self::Rcvd {
+            msg_rcpt_status,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_error(agent_error: SndError) -> Self {
+        Self::Error {
+            agent_error,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_warning(agent_error: SndError) -> Self {
+        Self::Warning {
+            agent_error,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_invalid(text: String) -> Self {
+        Self::Invalid {
+            text,
+            undocumented: Default::default(),
+        }
+    }
+}
+
+impl GroupSndStatus {
+    pub fn is_new(&self) -> bool {
+        matches!(self, Self::New)
+    }
+    pub fn is_forwarded(&self) -> bool {
+        matches!(self, Self::Forwarded)
+    }
+    pub fn is_inactive(&self) -> bool {
+        matches!(self, Self::Inactive)
+    }
+    pub fn is_sent(&self) -> bool {
+        matches!(self, Self::Sent)
+    }
+    pub fn rcvd(&self) -> Option<&MsgReceiptStatus> {
+        if let Self::Rcvd {
+            msg_rcpt_status, ..
+        } = self
+        {
+            Some(msg_rcpt_status)
+        } else {
+            None
+        }
+    }
+    pub fn error(&self) -> Option<&SndError> {
+        if let Self::Error { agent_error, .. } = self {
+            Some(agent_error)
+        } else {
+            None
+        }
+    }
+    pub fn warning(&self) -> Option<&SndError> {
+        if let Self::Warning { agent_error, .. } = self {
+            Some(agent_error)
+        } else {
+            None
+        }
+    }
+    pub fn invalid(&self) -> Option<&String> {
+        if let Self::Invalid { text, .. } = self {
+            Some(text)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5699,6 +6663,18 @@ pub enum GroupType {
     Channel,
     #[serde(rename = "group")]
     Group,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum HostMode {
+    #[default]
+    #[serde(rename = "onionViaSocks")]
+    OnionViaSocks,
+    #[serde(rename = "onion")]
+    Onion,
+    #[serde(rename = "public")]
+    Public,
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -5876,6 +6852,33 @@ impl InvitedBy {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct KeepAliveOpts {
+    #[serde(
+        rename = "keepIdle",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub keep_idle: i32,
+
+    #[serde(
+        rename = "keepIntvl",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub keep_intvl: i32,
+
+    #[serde(
+        rename = "keepCnt",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub keep_cnt: i32,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 #[non_exhaustive]
 pub enum LinkContent {
@@ -6009,6 +7012,24 @@ pub struct LinkPreview {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ListEntry {
+    #[serde(rename = "number", skip_serializing_if = "Option::is_none")]
+    pub number: Option<String>,
+
+    #[serde(rename = "content")]
+    pub content: SegmentRange,
+
+    #[serde(rename = "items")]
+    pub items: Vec<ListEntry>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
 pub struct LocalBadge {
     #[serde(rename = "badge")]
     pub badge: BadgeInfo,
@@ -6075,12 +7096,249 @@ pub struct LocalProfile {
     pub undocumented: JsonObject,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub enum MarkdownBlock {
+    #[serde(rename = "paragraph")]
+    Paragraph {
+        #[serde(rename = "content")]
+        content: SegmentRange,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "heading")]
+    Heading {
+        #[serde(rename = "level", deserialize_with = "deserialize_number_from_string")]
+        level: i32,
+
+        #[serde(rename = "content")]
+        content: SegmentRange,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "codeBlock")]
+    CodeBlock {
+        #[serde(rename = "language", skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+
+        #[serde(rename = "content")]
+        content: SegmentRange,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "quote")]
+    Quote {
+        #[serde(rename = "content")]
+        content: SegmentRange,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "list")]
+    List {
+        #[serde(rename = "items")]
+        items: Vec<ListEntry>,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "table")]
+    Table {
+        #[serde(rename = "columns")]
+        columns: Vec<TableAlign>,
+
+        #[serde(rename = "header")]
+        header: Vec<SegmentRange>,
+
+        #[serde(rename = "rows")]
+        rows: Vec<Vec<SegmentRange>>,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "rule")]
+    Rule {
+        #[serde(rename = "mark")]
+        mark: SegmentRange,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(untagged)]
+    Undocumented(JsonObject),
+}
+
+impl MarkdownBlock {
+    pub fn make_paragraph(content: SegmentRange) -> Self {
+        Self::Paragraph {
+            content,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_heading(level: i32, content: SegmentRange) -> Self {
+        Self::Heading {
+            level,
+            content,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_code_block(language: Option<String>, content: SegmentRange) -> Self {
+        Self::CodeBlock {
+            language,
+            content,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_quote(content: SegmentRange) -> Self {
+        Self::Quote {
+            content,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_list(items: Vec<ListEntry>) -> Self {
+        Self::List {
+            items,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_table(
+        columns: Vec<TableAlign>,
+        header: Vec<SegmentRange>,
+        rows: Vec<Vec<SegmentRange>>,
+    ) -> Self {
+        Self::Table {
+            columns,
+            header,
+            rows,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_rule(mark: SegmentRange) -> Self {
+        Self::Rule {
+            mark,
+            undocumented: Default::default(),
+        }
+    }
+}
+
+impl MarkdownBlock {
+    pub fn paragraph(&self) -> Option<&SegmentRange> {
+        if let Self::Paragraph { content, .. } = self {
+            Some(content)
+        } else {
+            None
+        }
+    }
+    pub fn heading(&self) -> Option<MarkdownBlockHeadingRef<'_>> {
+        if let Self::Heading { level, content, .. } = self {
+            Some(MarkdownBlockHeadingRef { level, content })
+        } else {
+            None
+        }
+    }
+    pub fn code_block(&self) -> Option<MarkdownBlockCodeBlockRef<'_>> {
+        if let Self::CodeBlock {
+            language, content, ..
+        } = self
+        {
+            Some(MarkdownBlockCodeBlockRef { language, content })
+        } else {
+            None
+        }
+    }
+    pub fn quote(&self) -> Option<&SegmentRange> {
+        if let Self::Quote { content, .. } = self {
+            Some(content)
+        } else {
+            None
+        }
+    }
+    pub fn list(&self) -> Option<&Vec<ListEntry>> {
+        if let Self::List { items, .. } = self {
+            Some(items)
+        } else {
+            None
+        }
+    }
+    pub fn table(&self) -> Option<MarkdownBlockTableRef<'_>> {
+        if let Self::Table {
+            columns,
+            header,
+            rows,
+            ..
+        } = self
+        {
+            Some(MarkdownBlockTableRef {
+                columns,
+                header,
+                rows,
+            })
+        } else {
+            None
+        }
+    }
+    pub fn rule(&self) -> Option<&SegmentRange> {
+        if let Self::Rule { mark, .. } = self {
+            Some(mark)
+        } else {
+            None
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub struct MarkdownBlockHeadingRef<'a> {
+    pub level: &'a i32,
+    pub content: &'a SegmentRange,
+}
+#[derive(Clone, Copy)]
+pub struct MarkdownBlockCodeBlockRef<'a> {
+    pub language: &'a Option<String>,
+    pub content: &'a SegmentRange,
+}
+#[derive(Clone, Copy)]
+pub struct MarkdownBlockTableRef<'a> {
+    pub columns: &'a Vec<TableAlign>,
+    pub header: &'a Vec<SegmentRange>,
+    pub rows: &'a Vec<Vec<SegmentRange>>,
+}
+
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum MemberCriteria {
     #[default]
     #[serde(rename = "all")]
     All,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct MemberDeliveryStatus {
+    #[serde(
+        rename = "groupMemberId",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub group_member_id: i64,
+
+    #[serde(rename = "memberDeliveryStatus")]
+    pub member_delivery_status: GroupSndStatus,
+
+    #[serde(rename = "sentViaProxy", skip_serializing_if = "Option::is_none")]
+    pub sent_via_proxy: Option<bool>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
 }
 
 /// Connection link sent in a message - only short links are allowed.
@@ -6540,6 +7798,28 @@ pub struct MsgContentUnknownRef<'a> {
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MsgContentTag {
+    #[default]
+    #[serde(rename = "text")]
+    Text,
+    #[serde(rename = "link")]
+    Link,
+    #[serde(rename = "image")]
+    Image,
+    #[serde(rename = "video")]
+    Video,
+    #[serde(rename = "voice")]
+    Voice,
+    #[serde(rename = "file")]
+    File,
+    #[serde(rename = "report")]
+    Report,
+    #[serde(rename = "chat")]
+    Chat,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MsgDirection {
     #[default]
     #[serde(rename = "rcv")]
@@ -6693,6 +7973,117 @@ impl MsgVerified {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct NavigationInfo {
+    #[serde(
+        rename = "afterUnread",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub after_unread: i32,
+
+    #[serde(
+        rename = "afterTotal",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub after_total: i32,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct NetworkConfig {
+    #[serde(rename = "socksProxy", skip_serializing_if = "Option::is_none")]
+    pub socks_proxy: Option<String>,
+
+    #[serde(rename = "socksMode")]
+    pub socks_mode: SocksMode,
+
+    #[serde(rename = "hostMode")]
+    pub host_mode: HostMode,
+
+    #[serde(rename = "requiredHostMode", default)]
+    pub required_host_mode: bool,
+
+    #[serde(rename = "sessionMode")]
+    pub session_mode: TransportSessionMode,
+
+    #[serde(rename = "smpProxyMode")]
+    pub smp_proxy_mode: SMPProxyMode,
+
+    #[serde(rename = "smpProxyFallback")]
+    pub smp_proxy_fallback: SMPProxyFallback,
+
+    #[serde(rename = "smpWebPortServers")]
+    pub smp_web_port_servers: SMPWebPortServers,
+
+    #[serde(rename = "tcpConnectTimeout")]
+    pub tcp_connect_timeout: NetworkTimeout,
+
+    #[serde(rename = "tcpTimeout")]
+    pub tcp_timeout: NetworkTimeout,
+
+    #[serde(
+        rename = "tcpTimeoutPerKb",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub tcp_timeout_per_kb: i64,
+
+    #[serde(
+        rename = "rcvConcurrency",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub rcv_concurrency: i32,
+
+    #[serde(rename = "tcpKeepAlive", skip_serializing_if = "Option::is_none")]
+    pub tcp_keep_alive: Option<KeepAliveOpts>,
+
+    #[serde(
+        rename = "smpPingInterval",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub smp_ping_interval: i64,
+
+    #[serde(
+        rename = "smpPingCount",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub smp_ping_count: i32,
+
+    #[serde(rename = "logTLSErrors", default)]
+    pub log_tls_errors: bool,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct NetworkTimeout {
+    #[serde(
+        rename = "backgroundTimeout",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub background_timeout: i32,
+
+    #[serde(
+        rename = "interactiveTimeout",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub interactive_timeout: i32,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
 pub struct NewUser {
     #[serde(rename = "profile", skip_serializing_if = "Option::is_none")]
     pub profile: Option<Profile>,
@@ -6742,6 +8133,16 @@ pub struct NoteFolder {
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
     pub undocumented: JsonObject,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum OperatorTag {
+    #[default]
+    #[serde(rename = "simplex")]
+    Simplex,
+    #[serde(rename = "flux")]
+    Flux,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -6900,6 +8301,11 @@ pub struct PendingContactConnection {
     pub undocumented: JsonObject,
 }
 
+/// *Syntax:*
+///
+/// ```
+/// resolve=allGroups| resolve=never|
+/// ```
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum PlanResolveMode {
@@ -6910,6 +8316,18 @@ pub enum PlanResolveMode {
     Unknown,
     #[serde(rename = "never")]
     Never,
+}
+
+impl CommandSyntax for PlanResolveMode {
+    const COMMAND_BUF_SIZE: usize = 16;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        match self {
+            Self::AllGroups => buf.push_str(" resolve=allGroups"),
+            Self::Unknown => {}
+            Self::Never => buf.push_str(" resolve=never"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -7099,6 +8517,22 @@ pub struct PublicGroupProfile {
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
     pub undocumented: JsonObject,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum QueueStatus {
+    #[default]
+    #[serde(rename = "new")]
+    New,
+    #[serde(rename = "confirmed")]
+    Confirmed,
+    #[serde(rename = "secured")]
+    Secured,
+    #[serde(rename = "active")]
+    Active,
+    #[serde(rename = "disabled")]
+    Disabled,
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -7437,6 +8871,9 @@ pub struct RcvFileTransfer {
 
     #[serde(rename = "fileInvitation")]
     pub file_invitation: FileInvitation,
+
+    #[serde(rename = "fileProhibited", skip_serializing_if = "Option::is_none")]
+    pub file_prohibited: Option<FileProhibited>,
 
     #[serde(rename = "fileStatus")]
     pub file_status: RcvFileStatus,
@@ -7879,9 +9316,64 @@ pub struct RcvGroupEventMemberProfileUpdatedRef<'a> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct RcvQueueInfo {
+    #[serde(rename = "rcvServer")]
+    pub rcv_server: String,
+
+    #[serde(rename = "status")]
+    pub status: QueueStatus,
+
+    #[serde(rename = "rcvSwitchStatus", skip_serializing_if = "Option::is_none")]
+    pub rcv_switch_status: Option<RcvSwitchStatus>,
+
+    #[serde(rename = "canAbortSwitch", default)]
+    pub can_abort_switch: bool,
+
+    #[serde(rename = "subStatus")]
+    pub sub_status: SubscriptionStatus,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum RcvSwitchStatus {
+    #[default]
+    #[serde(rename = "switch_started")]
+    SwitchStarted,
+    #[serde(rename = "sending_qadd")]
+    SendingQadd,
+    #[serde(rename = "sending_quse")]
+    SendingQuse,
+    #[serde(rename = "received_message")]
+    ReceivedMessage,
+    #[serde(rename = "received_qend")]
+    ReceivedQend,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
 pub struct RelayCapabilities {
     #[serde(rename = "webDomain", skip_serializing_if = "Option::is_none")]
     pub web_domain: Option<String>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct RelayConnectionResult {
+    #[serde(rename = "relayMember")]
+    pub relay_member: GroupMember,
+
+    #[serde(rename = "relayError", skip_serializing_if = "Option::is_none")]
+    pub relay_error: Option<ChatError>,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
@@ -7929,6 +9421,199 @@ pub enum RelayStatus {
     Rejected,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct RemoteCtrlInfo {
+    #[serde(
+        rename = "remoteCtrlId",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub remote_ctrl_id: i64,
+
+    #[serde(rename = "ctrlDeviceName")]
+    pub ctrl_device_name: String,
+
+    #[serde(rename = "sessionState", skip_serializing_if = "Option::is_none")]
+    pub session_state: Option<RemoteCtrlSessionState>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub enum RemoteCtrlSessionState {
+    #[serde(rename = "starting")]
+    Starting,
+    #[serde(rename = "searching")]
+    Searching,
+    #[serde(rename = "connecting")]
+    Connecting,
+    #[serde(rename = "pendingConfirmation")]
+    PendingConfirmation {
+        #[serde(rename = "sessionCode")]
+        session_code: String,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "connected")]
+    Connected {
+        #[serde(rename = "sessionCode")]
+        session_code: String,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(untagged)]
+    Undocumented(JsonObject),
+}
+
+impl RemoteCtrlSessionState {
+    pub fn make_starting() -> Self {
+        Self::Starting
+    }
+
+    pub fn make_searching() -> Self {
+        Self::Searching
+    }
+
+    pub fn make_connecting() -> Self {
+        Self::Connecting
+    }
+
+    pub fn make_pending_confirmation(session_code: String) -> Self {
+        Self::PendingConfirmation {
+            session_code,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_connected(session_code: String) -> Self {
+        Self::Connected {
+            session_code,
+            undocumented: Default::default(),
+        }
+    }
+}
+
+impl RemoteCtrlSessionState {
+    pub fn is_starting(&self) -> bool {
+        matches!(self, Self::Starting)
+    }
+    pub fn is_searching(&self) -> bool {
+        matches!(self, Self::Searching)
+    }
+    pub fn is_connecting(&self) -> bool {
+        matches!(self, Self::Connecting)
+    }
+    pub fn pending_confirmation(&self) -> Option<&String> {
+        if let Self::PendingConfirmation { session_code, .. } = self {
+            Some(session_code)
+        } else {
+            None
+        }
+    }
+    pub fn connected(&self) -> Option<&String> {
+        if let Self::Connected { session_code, .. } = self {
+            Some(session_code)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub enum RemoteCtrlStopReason {
+    #[serde(rename = "discoveryFailed")]
+    DiscoveryFailed {
+        #[serde(rename = "chatError")]
+        chat_error: ChatError,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "connectionFailed")]
+    ConnectionFailed {
+        #[serde(rename = "chatError")]
+        chat_error: ChatError,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "setupFailed")]
+    SetupFailed {
+        #[serde(rename = "chatError")]
+        chat_error: ChatError,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "disconnected")]
+    Disconnected,
+    #[serde(untagged)]
+    Undocumented(JsonObject),
+}
+
+impl RemoteCtrlStopReason {
+    pub fn make_discovery_failed(chat_error: ChatError) -> Self {
+        Self::DiscoveryFailed {
+            chat_error,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_connection_failed(chat_error: ChatError) -> Self {
+        Self::ConnectionFailed {
+            chat_error,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_setup_failed(chat_error: ChatError) -> Self {
+        Self::SetupFailed {
+            chat_error,
+            undocumented: Default::default(),
+        }
+    }
+
+    pub fn make_disconnected() -> Self {
+        Self::Disconnected
+    }
+}
+
+impl RemoteCtrlStopReason {
+    pub fn discovery_failed(&self) -> Option<&ChatError> {
+        if let Self::DiscoveryFailed { chat_error, .. } = self {
+            Some(chat_error)
+        } else {
+            None
+        }
+    }
+    pub fn connection_failed(&self) -> Option<&ChatError> {
+        if let Self::ConnectionFailed { chat_error, .. } = self {
+            Some(chat_error)
+        } else {
+            None
+        }
+    }
+    pub fn setup_failed(&self) -> Option<&ChatError> {
+        if let Self::SetupFailed { chat_error, .. } = self {
+            Some(chat_error)
+        } else {
+            None
+        }
+    }
+    pub fn is_disconnected(&self) -> bool {
+        matches!(self, Self::Disconnected)
+    }
+}
+
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum ReportReason {
@@ -7960,6 +9645,44 @@ pub struct RoleGroupPreference {
     pub undocumented: JsonObject,
 }
 
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SMPProxyFallback {
+    #[default]
+    #[serde(rename = "allow")]
+    Allow,
+    #[serde(rename = "allowProtected")]
+    AllowProtected,
+    #[serde(rename = "prohibit")]
+    Prohibit,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SMPProxyMode {
+    #[default]
+    #[serde(rename = "always")]
+    Always,
+    #[serde(rename = "unknown")]
+    Unknown,
+    #[serde(rename = "unprotected")]
+    Unprotected,
+    #[serde(rename = "never")]
+    Never,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SMPWebPortServers {
+    #[default]
+    #[serde(rename = "all")]
+    All,
+    #[serde(rename = "preset")]
+    Preset,
+    #[serde(rename = "off")]
+    Off,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
@@ -7969,6 +9692,96 @@ pub struct SecurityCode {
 
     #[serde(rename = "verifiedAt")]
     pub verified_at: UtcTime,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct SegmentRange {
+    #[serde(rename = "from", deserialize_with = "deserialize_number_from_string")]
+    pub from: i32,
+
+    #[serde(rename = "to", deserialize_with = "deserialize_number_from_string")]
+    pub to: i32,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ServerOperator {
+    #[serde(
+        rename = "operatorId",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub operator_id: i64,
+
+    #[serde(rename = "operatorTag", skip_serializing_if = "Option::is_none")]
+    pub operator_tag: Option<OperatorTag>,
+
+    #[serde(rename = "tradeName")]
+    pub trade_name: String,
+
+    #[serde(rename = "legalName", skip_serializing_if = "Option::is_none")]
+    pub legal_name: Option<String>,
+
+    #[serde(rename = "serverDomains")]
+    pub server_domains: Vec<String>,
+
+    #[serde(rename = "conditionsAcceptance")]
+    pub conditions_acceptance: ConditionsAcceptance,
+
+    #[serde(rename = "enabled", default)]
+    pub enabled: bool,
+
+    #[serde(rename = "smpRoles")]
+    pub smp_roles: ServerRoles,
+
+    #[serde(rename = "xftpRoles")]
+    pub xftp_roles: ServerRoles,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ServerRoles {
+    #[serde(rename = "storage", default)]
+    pub storage: bool,
+
+    #[serde(rename = "proxy", default)]
+    pub proxy: bool,
+
+    #[serde(rename = "names", default)]
+    pub names: bool,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct ServerRolesOverride {
+    #[serde(rename = "storage", skip_serializing_if = "Option::is_none")]
+    pub storage: Option<bool>,
+
+    #[serde(rename = "proxy", skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<bool>,
+
+    #[serde(rename = "names", skip_serializing_if = "Option::is_none")]
+    pub names: Option<bool>,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
@@ -8528,6 +10341,48 @@ pub struct SndGroupEventMemberAcceptedRef<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct SndQueueInfo {
+    #[serde(rename = "sndServer")]
+    pub snd_server: String,
+
+    #[serde(rename = "status")]
+    pub status: QueueStatus,
+
+    #[serde(rename = "sndSwitchStatus", skip_serializing_if = "Option::is_none")]
+    pub snd_switch_status: Option<SndSwitchStatus>,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SndSwitchStatus {
+    #[default]
+    #[serde(rename = "sending_qkey")]
+    SendingQkey,
+    #[serde(rename = "sending_qtest")]
+    SendingQtest,
+    #[serde(rename = "securing_queue")]
+    SecuringQueue,
+    #[serde(rename = "sending_qend")]
+    SendingQend,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SocksMode {
+    #[default]
+    #[serde(rename = "always")]
+    Always,
+    #[serde(rename = "onion")]
+    Onion,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 #[non_exhaustive]
 pub enum SubscriptionStatus {
@@ -8615,6 +10470,20 @@ pub enum SwitchPhase {
     Completed,
 }
 
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TableAlign {
+    #[default]
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "left")]
+    Left,
+    #[serde(rename = "center")]
+    Center,
+    #[serde(rename = "right")]
+    Right,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 #[cfg_attr(feature = "bon", builder(on(String, into)))]
@@ -8653,6 +10522,20 @@ pub struct TimedMessagesPreference {
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
     pub undocumented: JsonObject,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TransportSessionMode {
+    #[default]
+    #[serde(rename = "user")]
+    User,
+    #[serde(rename = "session")]
+    Session,
+    #[serde(rename = "server")]
+    Server,
+    #[serde(rename = "entity")]
+    Entity,
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -8738,6 +10621,9 @@ pub struct UIThemeEntityOverrides {
     #[serde(rename = "dark", skip_serializing_if = "Option::is_none")]
     pub dark: Option<UIThemeEntityOverride>,
 
+    #[serde(rename = "chatLayout", skip_serializing_if = "Option::is_none")]
+    pub chat_layout: Option<ChatLayout>,
+
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
     pub undocumented: JsonObject,
@@ -8809,6 +10695,9 @@ pub struct User {
 
     #[serde(rename = "autoAcceptMemberContacts", default)]
     pub auto_accept_member_contacts: bool,
+
+    #[serde(rename = "autoAcceptGroupInvitations", default)]
+    pub auto_accept_group_invitations: bool,
 
     #[serde(
         rename = "userMemberProfileUpdatedAt",
@@ -8989,6 +10878,27 @@ pub struct UserContactRequest {
     #[serde(rename = "requestSharedMsgId", skip_serializing_if = "Option::is_none")]
     pub request_shared_msg_id: Option<String>,
 
+    #[serde(rename = "rejectionSupported", default)]
+    pub rejection_supported: bool,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct UserContactRequestRef {
+    #[serde(
+        rename = "contactRequestId",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub contact_request_id: i64,
+
+    #[serde(rename = "rejectionSupported", default)]
+    pub rejection_supported: bool,
+
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
     pub undocumented: JsonObject,
@@ -9006,6 +10916,27 @@ pub struct UserInfo {
         deserialize_with = "deserialize_number_from_string"
     )]
     pub unread_count: i32,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct UserOperatorServers {
+    #[serde(rename = "operator", skip_serializing_if = "Option::is_none")]
+    pub operator: Option<ServerOperator>,
+
+    #[serde(rename = "smpServers")]
+    pub smp_servers: Vec<UserServer>,
+
+    #[serde(rename = "xftpServers")]
+    pub xftp_servers: Vec<UserServer>,
+
+    #[serde(rename = "chatRelays")]
+    pub chat_relays: Vec<UserChatRelay>,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]
@@ -9045,6 +10976,39 @@ pub struct UserPwdHash {
 
     #[serde(rename = "salt")]
     pub salt: String,
+
+    #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub undocumented: JsonObject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+#[cfg_attr(feature = "bon", builder(on(String, into)))]
+pub struct UserServer {
+    #[serde(
+        rename = "serverId",
+        deserialize_with = "deserialize_number_from_string"
+    )]
+    pub server_id: i64,
+
+    #[serde(rename = "server")]
+    pub server: String,
+
+    #[serde(rename = "preset", default)]
+    pub preset: bool,
+
+    #[serde(rename = "tested", skip_serializing_if = "Option::is_none")]
+    pub tested: Option<bool>,
+
+    #[serde(rename = "enabled", default)]
+    pub enabled: bool,
+
+    #[serde(rename = "roles")]
+    pub roles: ServerRolesOverride,
+
+    #[serde(rename = "deleted", default)]
+    pub deleted: bool,
 
     #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
     #[cfg_attr(feature = "bon", builder(default))]

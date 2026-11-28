@@ -1,9 +1,8 @@
-//! The examples expects that SimpleX-CLI(`simplex-chat` binary) is installed locally on the system
-//! and is available via `$PATH` or at the `simploxide/simploxide-client` directory(you can symlink
-//! it there)
+//! The example expects you've downloaded the simplex-libraries and unpacked them into the ../sxcrt
+//! directory at the workspace root.
 //!
 //! To compile this example pass the --features flag like this:
-//! `cargo run --example remote_control`
+//! `cargo run --example remote_control --features ffi`
 //!
 //!
 //! ----
@@ -95,7 +94,7 @@ async fn new_msgs(
 
 async fn ping_task(bot: ffi::Bot) {
     loop {
-        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
 
         let broadcast = async {
             let results = bot.prepare_broadcast("Ping".blue()).await?.deliver().await;

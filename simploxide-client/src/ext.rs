@@ -1,34 +1,41 @@
 //! Provides [`ClientApiExt`] with type-safe wrappers over raw [`ClientApi`]
 
-use futures::FutureExt as _;
 use simploxide_api_types::{
     AChatItem, AddressSettings, CIDeleteMode, CIFile, ChatDeleteMode, ChatItem, ChatListQuery,
-    Contact, CryptoFile, GroupInfo, GroupMember, GroupMemberRole, GroupProfile, JsonObject,
-    MsgContent, MsgReaction, NewUser, PaginationByTime, PlanResolveMode, Preferences, Profile,
-    UpdatedMessage, UserInfo,
-    client_api::{
-        AllowUndocumentedResponses as _, BadResponseError, ClientApi, ClientApiError as _,
-        ExtractResponse as _, UndocumentedResponse,
-    },
+    ChatPagination, Contact, ContactShortLinkData, CreatedConnLink, CryptoFile, GroupInfo,
+    GroupMember, GroupMemberRole, GroupProfile, GroupShortLinkData, JsonObject, LinkOwnerSig,
+    MsgContent, MsgContentTag, MsgReaction, NetworkConfig, NewUser, PaginationByTime,
+    PlanResolveMode, Preferences, Profile, UpdatedMessage, UserInfo,
+    client_api::{BadResponseError, ClientApi, ClientApiError as _, ExtractResponse as _},
     commands::{
-        ApiAddContact, ApiBlockMembersForAll, ApiChatItemReaction, ApiConnectPlan, ApiGetChats,
-        ApiListGroups, ApiNewGroup, ApiNewPublicGroup, ApiRemoveMembers, ApiSetContactCustomData,
-        ApiSetGroupCustomData, ApiSetProfileAddress, ApiSetUserAutoAcceptMemberContacts,
-        ApiUpdateChatItem, Connect, ReceiveFile,
+        ApiAddContact, ApiBlockMembersForAll, ApiChatItemReaction, ApiConnectContactViaAddress,
+        ApiConnectPlan, ApiConnectPreparedContact, ApiConnectPreparedGroup, ApiCreateMyAddress,
+        ApiGetChat, ApiGetChats, ApiListGroups, ApiNewGroup, ApiNewPublicGroup, ApiPrepareContact,
+        ApiPrepareGroup, ApiRejectContact, ApiRemoveMembers, ApiSendMemberContactInvitation,
+        ApiSetAddressSettings, ApiSetContactCustomData, ApiSetGroupCustomData,
+        ApiSetProfileAddress, ApiSetUserAutoAcceptGroupInvitations,
+        ApiSetUserAutoAcceptMemberContacts, ApiSetUserDomain, ApiUpdateChatItem, Connect,
+        ReceiveFile,
     },
     responses::{
         AcceptingContactRequestResponse, ActiveUserResponse, ApiAddGroupRelaysResponse,
-        ApiChatsResponse, ApiDeleteChatResponse, ApiNewPublicGroupResponse,
-        ApiUpdateChatItemResponse, ApiUpdateProfileResponse, CancelFileResponse,
-        ChatItemReactionResponse, ChatItemsDeletedResponse, CmdOkResponse, ConnectResponse,
-        ConnectionPlanResponse, ContactPrefsUpdatedResponse, ContactRequestRejectedResponse,
-        GroupCreatedResponse, GroupLinkCreatedResponse, GroupLinkDeletedResponse,
-        GroupLinkResponse, GroupRelaysResponse, GroupUpdatedResponse, InvitationResponse,
-        LeftMemberUserResponse, MemberAcceptedResponse, MembersBlockedForAllUserResponse,
-        MembersRoleUserResponse, ReceiveFileResponse, RelayGroupAllowedResponse,
-        SentGroupInvitationResponse, UserAcceptedGroupSentResponse, UserContactLinkCreatedResponse,
-        UserContactLinkDeletedResponse, UserContactLinkResponse, UserContactLinkUpdatedResponse,
-        UserDeletedMembersResponse, UserProfileUpdatedResponse,
+        ApiChatResponse, ApiChatsResponse, ApiConnectPreparedContactResponse,
+        ApiDeleteChatResponse, ApiNewPublicGroupResponse, ApiSetProfileAddressResponse,
+        ApiSetUserDomainResponse, ApiUpdateChatItemResponse, ApiUpdateProfileResponse,
+        CancelFileResponse, ChatItemInfoResponse, ChatItemReactionResponse,
+        ChatItemsDeletedResponse, ChatMsgContentResponse, CmdOkResponse, ConnectResponse,
+        ConnectionPlanResponse, ContactInfoResponse, ContactPrefsUpdatedResponse,
+        ContactRequestRejectedResponse, GroupCreatedResponse, GroupDomainVerifiedResponse,
+        GroupLinkCreatedResponse, GroupLinkDeletedResponse, GroupLinkResponse, GroupRelaysResponse,
+        GroupUpdatedResponse, InvitationResponse, ItemsReadForChatResponse, LeftMemberUserResponse,
+        MemberAcceptedResponse, MembersBlockedForAllUserResponse, MembersRoleUserResponse,
+        NetworkConfigResponse, NewMemberContactResponse, NewMemberContactSentInvResponse,
+        NewPreparedChatResponse, ReceiveFileResponse, RelayGroupAllowedResponse,
+        SentGroupInvitationResponse, SentGroupInvitationViaGroupResponse,
+        SentInvitationToContactResponse, ServiceReplyAcceptedResponse,
+        StartedConnectionToGroupResponse, UserAcceptedGroupSentResponse,
+        UserContactLinkCreatedResponse, UserContactLinkDeletedResponse, UserContactLinkResponse,
+        UserContactLinkUpdatedResponse, UserDeletedMembersResponse, UserServersResponse,
     },
 };
 
@@ -42,8 +49,7 @@ use crate::{
     util,
 };
 
-pub type InitiateConnectionResponse<C> =
-    Result<UndocumentedResponse<ConnectResponse>, <C as ClientApi>::Error>;
+pub type InitiateConnectionResponse<C> = Result<ConnectResponse, <C as ClientApi>::Error>;
 
 pub type AcceptContactResponse<C> =
     Result<Arc<AcceptingContactRequestResponse>, <C as ClientApi>::Error>;
@@ -68,7 +74,7 @@ pub type ShowAddressResponse<C> = Result<Arc<UserContactLinkResponse>, <C as Cli
 pub type ConfigureAddressResponse<C> =
     Result<Arc<UserContactLinkUpdatedResponse>, <C as ClientApi>::Error>;
 pub type SetProfileAddressResponse<C> =
-    Result<Arc<UserProfileUpdatedResponse>, <C as ClientApi>::Error>;
+    Result<ApiSetProfileAddressResponse, <C as ClientApi>::Error>;
 pub type DeleteAddressResponse<C> =
     Result<Arc<UserContactLinkDeletedResponse>, <C as ClientApi>::Error>;
 
@@ -113,6 +119,44 @@ pub type DefaultRelaysResponse<C> = Result<Vec<RelayId>, <C as ClientApi>::Error
 
 pub type GetChatsResponse<C> = Result<Arc<ApiChatsResponse>, <C as ClientApi>::Error>;
 
+pub type ShareContentResponse<C> = Result<Arc<ChatMsgContentResponse>, <C as ClientApi>::Error>;
+pub type VerifyGroupDomainResponse<C> =
+    Result<Arc<GroupDomainVerifiedResponse>, <C as ClientApi>::Error>;
+pub type SetAutoAcceptGroupInvitationsResponse<C> =
+    Result<Arc<CmdOkResponse>, <C as ClientApi>::Error>;
+pub type SendServiceResponseResult<C> =
+    Result<Arc<ServiceReplyAcceptedResponse>, <C as ClientApi>::Error>;
+
+pub type SetUserDomainResponse<C> = Result<ApiSetUserDomainResponse, <C as ClientApi>::Error>;
+
+pub type AddMemberViaGroupResponse<C> =
+    Result<Arc<SentGroupInvitationViaGroupResponse>, <C as ClientApi>::Error>;
+
+pub type CreateMemberContactResponse<C> =
+    Result<Arc<NewMemberContactResponse>, <C as ClientApi>::Error>;
+pub type SendMemberContactInvitationResponse<C> =
+    Result<Arc<NewMemberContactSentInvResponse>, <C as ClientApi>::Error>;
+
+pub type PrepareContactResponse<C> = Result<Arc<NewPreparedChatResponse>, <C as ClientApi>::Error>;
+pub type PrepareGroupResponse<C> = Result<Arc<NewPreparedChatResponse>, <C as ClientApi>::Error>;
+
+pub type ConnectPreparedContactResponse<C> =
+    Result<ApiConnectPreparedContactResponse, <C as ClientApi>::Error>;
+pub type ConnectPreparedGroupResponse<C> =
+    Result<Arc<StartedConnectionToGroupResponse>, <C as ClientApi>::Error>;
+pub type ConnectContactViaAddressResponse<C> =
+    Result<Arc<SentInvitationToContactResponse>, <C as ClientApi>::Error>;
+
+pub type GetChatResponse<C> = Result<Arc<ApiChatResponse>, <C as ClientApi>::Error>;
+pub type MarkMessagesReadResponse<C> =
+    Result<Arc<ItemsReadForChatResponse>, <C as ClientApi>::Error>;
+pub type ContactInfoResult<C> = Result<Arc<ContactInfoResponse>, <C as ClientApi>::Error>;
+pub type GetMessageInfoResponse<C> = Result<Arc<ChatItemInfoResponse>, <C as ClientApi>::Error>;
+
+pub type NetworkConfigResult<C> = Result<Arc<NetworkConfigResponse>, <C as ClientApi>::Error>;
+pub type SetNetworkConfigResponse<C> = Result<Arc<CmdOkResponse>, <C as ClientApi>::Error>;
+pub type GetUserServersResponse<C> = Result<Arc<UserServersResponse>, <C as ClientApi>::Error>;
+
 pub trait ClientApiExt: ClientApi {
     fn users(&self) -> impl Future<Output = UsersResponse<Self>>;
 
@@ -132,6 +176,7 @@ pub trait ClientApiExt: ClientApi {
     fn reject_contact<CRID: Into<ContactRequestId>>(
         &self,
         contact_request_id: CRID,
+        notify: Notify,
     ) -> impl Future<Output = RejectContactResponse<Self>>;
 
     /// Like [ClientApi::create_active_user] but ensures that user is created even if the name
@@ -453,6 +498,14 @@ pub trait ClientApiExt: ClientApi {
         target: impl Into<String>,
     ) -> impl Future<Output = ConnectionPlanResult<Self>>;
 
+    fn connection_plan_full<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+        target: impl Into<String>,
+        resolve_mode: PlanResolveMode,
+        link_owner_sig: Option<LinkOwnerSig>,
+    ) -> impl Future<Output = ConnectionPlanResult<Self>>;
+
     fn create_group<UID: Into<UserId>>(
         &self,
         user_id: UID,
@@ -475,9 +528,161 @@ pub trait ClientApiExt: ClientApi {
     fn get_chats<UID: Into<UserId>>(
         &self,
         user_id: UID,
-        pagination: PaginationByTime,
         query: ChatListQuery,
+        pagination: Option<PaginationByTime>,
     ) -> impl Future<Output = GetChatsResponse<Self>>;
+
+    fn share_address<CID: Into<ChatId>>(
+        &self,
+        to: CID,
+    ) -> impl Future<Output = ShareContentResponse<Self>>;
+
+    fn share_chat_content<SRC: Into<ChatId>, DST: Into<ChatId>>(
+        &self,
+        from: SRC,
+        to: DST,
+    ) -> impl Future<Output = ShareContentResponse<Self>>;
+
+    fn verify_group_domain<GID: Into<GroupId>>(
+        &self,
+        group_id: GID,
+    ) -> impl Future<Output = VerifyGroupDomainResponse<Self>>;
+
+    fn set_auto_accept_group_invitations<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+        on: bool,
+    ) -> impl Future<Output = SetAutoAcceptGroupInvitationsResponse<Self>>;
+
+    fn send_service_response<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+        request_id: String,
+        response_data: JsonObject,
+    ) -> impl Future<Output = SendServiceResponseResult<Self>>;
+
+    fn set_user_domain<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+        domain: Option<String>,
+    ) -> impl Future<Output = SetUserDomainResponse<Self>>;
+
+    fn add_member_via_group<GID: Into<GroupId>, VGID: Into<GroupId>, MID: Into<MemberId>>(
+        &self,
+        group_id: GID,
+        via_group_id: VGID,
+        member_id: MID,
+        role: GroupMemberRole,
+    ) -> impl Future<Output = AddMemberViaGroupResponse<Self>>;
+
+    fn create_member_contact<GID: Into<GroupId>, MID: Into<MemberId>>(
+        &self,
+        group_id: GID,
+        member_id: MID,
+    ) -> impl Future<Output = CreateMemberContactResponse<Self>>;
+
+    fn send_member_contact_invitation<CID: Into<ContactId>>(
+        &self,
+        contact_id: CID,
+        msg: Option<MsgContent>,
+    ) -> impl Future<Output = SendMemberContactInvitationResponse<Self>>;
+
+    fn prepare_contact<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+        conn_link: CreatedConnLink,
+        contact_data: ContactShortLinkData,
+    ) -> impl Future<Output = PrepareContactResponse<Self>>;
+
+    fn prepare_group<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+        conn_link: CreatedConnLink,
+        group_data: GroupShortLinkData,
+    ) -> impl Future<Output = PrepareGroupResponse<Self>>;
+
+    fn connect_prepared_contact<CID: Into<ContactId>>(
+        &self,
+        contact_id: CID,
+    ) -> impl Future<Output = ConnectPreparedContactResponse<Self>>;
+
+    fn connect_prepared_group<GID: Into<GroupId>>(
+        &self,
+        group_id: GID,
+    ) -> impl Future<Output = ConnectPreparedGroupResponse<Self>>;
+
+    fn connect_contact_via_address<UID: Into<UserId>, CID: Into<ContactId>>(
+        &self,
+        user_id: UID,
+        contact_id: CID,
+    ) -> impl Future<Output = ConnectContactViaAddressResponse<Self>>;
+
+    fn get_chat<CID: Into<ChatId>>(
+        &self,
+        chat_id: CID,
+        pagination: ChatPagination,
+    ) -> impl Future<Output = GetChatResponse<Self>>;
+
+    fn get_chat_filtered<CID: Into<ChatId>>(
+        &self,
+        chat_id: CID,
+        pagination: ChatPagination,
+        content_tag: MsgContentTag,
+    ) -> impl Future<Output = GetChatResponse<Self>>;
+
+    fn mark_messages_read<CID: Into<ChatId>, I: IntoIterator<Item = MessageId>>(
+        &self,
+        chat_id: CID,
+        message_ids: I,
+    ) -> impl Future<Output = MarkMessagesReadResponse<Self>>;
+
+    fn mark_message_read<CID: Into<ChatId>, MID: Into<MessageId>>(
+        &self,
+        chat_id: CID,
+        message_id: MID,
+    ) -> impl Future<Output = MarkMessagesReadResponse<Self>> {
+        self.mark_messages_read(chat_id, std::iter::once(message_id.into()))
+    }
+
+    fn contact_info<CID: Into<ContactId>>(
+        &self,
+        contact_id: CID,
+    ) -> impl Future<Output = ContactInfoResult<Self>>;
+
+    fn get_message_info<CID: Into<ChatId>, MID: Into<MessageId>>(
+        &self,
+        chat_id: CID,
+        message_id: MID,
+    ) -> impl Future<Output = GetMessageInfoResponse<Self>>;
+
+    fn network_config(&self) -> impl Future<Output = NetworkConfigResult<Self>>;
+
+    fn set_network_config(
+        &self,
+        config: NetworkConfig,
+    ) -> impl Future<Output = SetNetworkConfigResponse<Self>>;
+
+    fn update_network_config<F: FnOnce(&mut NetworkConfig)>(
+        &self,
+        f: F,
+    ) -> impl Future<Output = SetNetworkConfigResponse<Self>> {
+        async move {
+            let response = self.network_config().await?;
+
+            let mut config = Arc::try_unwrap(response)
+                .expect("network config is unique within update scope")
+                .network_config;
+
+            f(&mut config);
+
+            self.set_network_config(config).await
+        }
+    }
+
+    fn get_user_servers<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+    ) -> impl Future<Output = GetUserServersResponse<Self>>;
 }
 
 impl<C> ClientApiExt for C
@@ -510,10 +715,12 @@ where
     async fn new_user(&self, mut user: NewUser) -> NewUserResponse<Self> {
         match self.create_active_user(user.clone()).await {
             Ok(response) => Ok(response),
-            Err(e) => match e.bad_response().and_then(|e| {
-                e.chat_error()
-                    .and_then(|e| e.error().and_then(|e| e.invalid_display_name()))
-            }) {
+            Err(e) => match e
+                .bad_response()
+                .and_then(|e| e.chat_error())
+                .and_then(|e| e.error())
+                .and_then(|e| e.invalid_display_name())
+            {
                 Some(err) => {
                     user.profile.as_mut().unwrap().display_name = err.valid_name.clone();
                     self.create_active_user(user).await
@@ -533,8 +740,12 @@ where
     fn reject_contact<CRID: Into<ContactRequestId>>(
         &self,
         contact_request_id: CRID,
+        notify: Notify,
     ) -> impl Future<Output = RejectContactResponse<Self>> {
-        self.api_reject_contact(contact_request_id.into().raw())
+        self.api_reject_contact(ApiRejectContact {
+            contact_req_id: contact_request_id.into().raw(),
+            notify: notify.into(),
+        })
     }
 
     fn send_message<CID: Into<ChatId>, M: MessageLike>(
@@ -655,7 +866,6 @@ where
             incognito: false,
             conn_target: Some(target.into()),
         })
-        .map(|res| res.allow_undocumented())
     }
 
     async fn delete_chat<CID: Into<ChatId>>(
@@ -790,10 +1000,12 @@ where
             .await
         {
             Ok(resp) => Ok(resp),
-            Err(e) => match e.bad_response().and_then(|e| {
-                e.chat_error()
-                    .and_then(|e| e.error().and_then(|e| e.invalid_display_name()))
-            }) {
+            Err(e) => match e
+                .bad_response()
+                .and_then(|e| e.chat_error())
+                .and_then(|e| e.error())
+                .and_then(|e| e.invalid_display_name())
+            {
                 Some(err) => {
                     profile.display_name = err.valid_name.clone();
                     self.api_update_group_profile(group_id, profile).await
@@ -891,7 +1103,10 @@ where
         &self,
         user_id: UID,
     ) -> impl Future<Output = CreateAddressResponse<Self>> {
-        self.api_create_my_address(user_id.into().raw())
+        self.api_create_my_address(ApiCreateMyAddress {
+            user_id: user_id.into().raw(),
+            pq_ratchet: Some(true),
+        })
     }
 
     fn show_address<UID: Into<UserId>>(
@@ -906,7 +1121,11 @@ where
         user_id: UID,
         settings: AddressSettings,
     ) -> impl Future<Output = ConfigureAddressResponse<Self>> {
-        self.api_set_address_settings(user_id.into().raw(), settings)
+        self.api_set_address_settings(ApiSetAddressSettings {
+            user_id: user_id.into().raw(),
+            pq_ratchet: None,
+            settings,
+        })
     }
 
     fn publish_address<UID: Into<UserId>>(
@@ -944,10 +1163,12 @@ where
         let user_id = user_id.into().raw();
         match self.api_update_profile(user_id, profile.clone()).await {
             Ok(resp) => Ok(resp),
-            Err(e) => match e.bad_response().and_then(|e| {
-                e.chat_error()
-                    .and_then(|e| e.error().and_then(|e| e.invalid_display_name()))
-            }) {
+            Err(e) => match e
+                .bad_response()
+                .and_then(|e| e.chat_error())
+                .and_then(|e| e.error())
+                .and_then(|e| e.invalid_display_name())
+            {
                 Some(err) => {
                     profile.display_name = err.valid_name.clone();
                     self.api_update_profile(user_id, profile).await
@@ -970,11 +1191,21 @@ where
         user_id: UID,
         target: impl Into<String>,
     ) -> impl Future<Output = ConnectionPlanResult<Self>> {
+        self.connection_plan_full(user_id, target, PlanResolveMode::Unknown, None)
+    }
+
+    fn connection_plan_full<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+        target: impl Into<String>,
+        resolve_mode: PlanResolveMode,
+        link_owner_sig: Option<LinkOwnerSig>,
+    ) -> impl Future<Output = ConnectionPlanResult<Self>> {
         self.api_connect_plan(ApiConnectPlan {
             user_id: user_id.into().raw(),
             connect_target: Some(target.into()),
-            resolve_mode: PlanResolveMode::Unknown,
-            link_owner_sig: None,
+            resolve_mode,
+            link_owner_sig,
         })
     }
 
@@ -989,10 +1220,12 @@ where
             .await
         {
             Ok(resp) => Ok(resp),
-            Err(e) => match e.bad_response().and_then(|e| {
-                e.chat_error()
-                    .and_then(|e| e.error().and_then(|e| e.invalid_display_name()))
-            }) {
+            Err(e) => match e
+                .bad_response()
+                .and_then(|e| e.chat_error())
+                .and_then(|e| e.error())
+                .and_then(|e| e.invalid_display_name())
+            {
                 Some(err) => {
                     profile.display_name = err.valid_name.clone();
                     self.api_new_group(ApiNewGroup::new(user_id, profile)).await
@@ -1019,10 +1252,12 @@ where
             .await
         {
             Ok(resp) => Ok(resp),
-            Err(e) => match e.bad_response().and_then(|e| {
-                e.chat_error()
-                    .and_then(|e| e.error().and_then(|e| e.invalid_display_name()))
-            }) {
+            Err(e) => match e
+                .bad_response()
+                .and_then(|e| e.chat_error())
+                .and_then(|e| e.error())
+                .and_then(|e| e.invalid_display_name())
+            {
                 Some(err) => {
                     profile.display_name = err.valid_name.clone();
                     self.api_new_public_group(ApiNewPublicGroup::new(user_id, relays, profile))
@@ -1047,10 +1282,219 @@ where
     fn get_chats<UID: Into<UserId>>(
         &self,
         user_id: UID,
-        pagination: PaginationByTime,
         query: ChatListQuery,
+        pagination: Option<PaginationByTime>,
     ) -> impl Future<Output = GetChatsResponse<Self>> {
-        self.api_get_chats(ApiGetChats::new(user_id.into().raw(), pagination, query))
+        self.api_get_chats(ApiGetChats {
+            user_id: user_id.into().raw(),
+            pending_connections: false,
+            pagination,
+            query,
+        })
+    }
+
+    fn share_address<CID: Into<ChatId>>(
+        &self,
+        to: CID,
+    ) -> impl Future<Output = ShareContentResponse<Self>> {
+        self.api_share_my_address(to.into().into_chat_ref())
+    }
+
+    fn share_chat_content<SRC: Into<ChatId>, DST: Into<ChatId>>(
+        &self,
+        from: SRC,
+        to: DST,
+    ) -> impl Future<Output = ShareContentResponse<Self>> {
+        self.api_share_chat_msg_content(from.into().into_chat_ref(), to.into().into_chat_ref())
+    }
+
+    fn verify_group_domain<GID: Into<GroupId>>(
+        &self,
+        group_id: GID,
+    ) -> impl Future<Output = VerifyGroupDomainResponse<Self>> {
+        self.api_verify_group_domain(group_id.into().raw())
+    }
+
+    fn set_auto_accept_group_invitations<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+        on: bool,
+    ) -> impl Future<Output = SetAutoAcceptGroupInvitationsResponse<Self>> {
+        self.api_set_user_auto_accept_group_invitations(ApiSetUserAutoAcceptGroupInvitations {
+            user_id: user_id.into().raw(),
+            on_off: on,
+        })
+    }
+
+    fn send_service_response<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+        request_id: String,
+        response_data: JsonObject,
+    ) -> impl Future<Output = SendServiceResponseResult<Self>> {
+        self.api_send_service_response(user_id.into().raw(), request_id, response_data)
+    }
+
+    fn set_user_domain<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+        domain: Option<String>,
+    ) -> impl Future<Output = SetUserDomainResponse<Self>> {
+        self.api_set_user_domain(ApiSetUserDomain {
+            user_id: user_id.into().raw(),
+            simplex_domain: domain,
+        })
+    }
+
+    fn add_member_via_group<GID: Into<GroupId>, VGID: Into<GroupId>, MID: Into<MemberId>>(
+        &self,
+        group_id: GID,
+        via_group_id: VGID,
+        member_id: MID,
+        role: GroupMemberRole,
+    ) -> impl Future<Output = AddMemberViaGroupResponse<Self>> {
+        self.api_add_member_via_group(
+            group_id.into().raw(),
+            via_group_id.into().raw(),
+            member_id.into().raw(),
+            role,
+        )
+    }
+
+    fn create_member_contact<GID: Into<GroupId>, MID: Into<MemberId>>(
+        &self,
+        group_id: GID,
+        member_id: MID,
+    ) -> impl Future<Output = CreateMemberContactResponse<Self>> {
+        self.api_create_member_contact(group_id.into().raw(), member_id.into().raw())
+    }
+
+    fn send_member_contact_invitation<CID: Into<ContactId>>(
+        &self,
+        contact_id: CID,
+        msg: Option<MsgContent>,
+    ) -> impl Future<Output = SendMemberContactInvitationResponse<Self>> {
+        self.api_send_member_contact_invitation(ApiSendMemberContactInvitation {
+            contact_id: contact_id.into().raw(),
+            msg_content: msg,
+        })
+    }
+
+    fn prepare_contact<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+        conn_link: CreatedConnLink,
+        contact_data: ContactShortLinkData,
+    ) -> impl Future<Output = PrepareContactResponse<Self>> {
+        self.api_prepare_contact(ApiPrepareContact::new(
+            user_id.into().raw(),
+            conn_link,
+            contact_data,
+        ))
+    }
+
+    fn prepare_group<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+        conn_link: CreatedConnLink,
+        group_data: GroupShortLinkData,
+    ) -> impl Future<Output = PrepareGroupResponse<Self>> {
+        self.api_prepare_group(ApiPrepareGroup::new(
+            user_id.into().raw(),
+            conn_link,
+            group_data,
+        ))
+    }
+
+    fn connect_prepared_contact<CID: Into<ContactId>>(
+        &self,
+        contact_id: CID,
+    ) -> impl Future<Output = ConnectPreparedContactResponse<Self>> {
+        self.api_connect_prepared_contact(ApiConnectPreparedContact::new(contact_id.into().raw()))
+    }
+
+    fn connect_prepared_group<GID: Into<GroupId>>(
+        &self,
+        group_id: GID,
+    ) -> impl Future<Output = ConnectPreparedGroupResponse<Self>> {
+        self.api_connect_prepared_group(ApiConnectPreparedGroup::new(group_id.into().raw()))
+    }
+
+    fn connect_contact_via_address<UID: Into<UserId>, CID: Into<ContactId>>(
+        &self,
+        user_id: UID,
+        contact_id: CID,
+    ) -> impl Future<Output = ConnectContactViaAddressResponse<Self>> {
+        self.api_connect_contact_via_address(ApiConnectContactViaAddress::new(
+            user_id.into().raw(),
+            contact_id.into().raw(),
+        ))
+    }
+
+    fn get_chat<CID: Into<ChatId>>(
+        &self,
+        chat_id: CID,
+        pagination: ChatPagination,
+    ) -> impl Future<Output = GetChatResponse<Self>> {
+        self.api_get_chat(ApiGetChat::new(chat_id.into().into_chat_ref(), pagination))
+    }
+
+    fn get_chat_filtered<CID: Into<ChatId>>(
+        &self,
+        chat_id: CID,
+        pagination: ChatPagination,
+        content_tag: MsgContentTag,
+    ) -> impl Future<Output = GetChatResponse<Self>> {
+        self.api_get_chat(ApiGetChat {
+            chat_ref: chat_id.into().into_chat_ref(),
+            chat_pagination: pagination,
+            content_tag: Some(content_tag),
+            search: None,
+        })
+    }
+
+    fn mark_messages_read<CID: Into<ChatId>, I: IntoIterator<Item = MessageId>>(
+        &self,
+        chat_id: CID,
+        message_ids: I,
+    ) -> impl Future<Output = MarkMessagesReadResponse<Self>> {
+        self.api_chat_items_read(
+            chat_id.into().into_chat_ref(),
+            message_ids.into_iter().map(|id| id.raw()).collect(),
+        )
+    }
+
+    fn contact_info<CID: Into<ContactId>>(
+        &self,
+        contact_id: CID,
+    ) -> impl Future<Output = ContactInfoResult<Self>> {
+        self.api_contact_info(contact_id.into().raw())
+    }
+
+    fn get_message_info<CID: Into<ChatId>, MID: Into<MessageId>>(
+        &self,
+        chat_id: CID,
+        message_id: MID,
+    ) -> impl Future<Output = GetMessageInfoResponse<Self>> {
+        self.api_get_chat_item_info(chat_id.into().into_chat_ref(), message_id.into().raw())
+    }
+
+    fn network_config(&self) -> impl Future<Output = NetworkConfigResult<Self>> {
+        self.api_get_network_config()
+    }
+
+    fn set_network_config(
+        &self,
+        config: NetworkConfig,
+    ) -> impl Future<Output = SetNetworkConfigResponse<Self>> {
+        self.api_set_network_config(config)
+    }
+
+    fn get_user_servers<UID: Into<UserId>>(
+        &self,
+        user_id: UID,
+    ) -> impl Future<Output = GetUserServersResponse<Self>> {
+        self.api_get_user_servers(user_id.into().raw())
     }
 
     async fn default_relays(&self) -> DefaultRelaysResponse<Self> {
@@ -1073,6 +1517,20 @@ where
             .collect();
 
         Ok(ids)
+    }
+}
+
+/// Whether to send a rejection notification when rejecting a contact request.
+#[derive(Debug, Clone, Copy, Default)]
+pub enum Notify {
+    #[default]
+    No,
+    Yes,
+}
+
+impl From<Notify> for bool {
+    fn from(n: Notify) -> bool {
+        matches!(n, Notify::Yes)
     }
 }
 

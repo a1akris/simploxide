@@ -1,6 +1,6 @@
 [package]
 name = "simploxide-bindgen"
-version = "0.5.2"
+version = "0.6.0"
 authors = ["a1akris <alkrivitskiy@pm.me>"]
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -14,7 +14,7 @@ categories = ["development-tools", "api-bindings", "data-structures"]
 keywords = ["simplex-chat", "bindgen", "codegen"]
 
 [dependencies]
-convert_case = "0.11.0"
+convert_case = "0.12.0"
 
 [dev-dependencies]
 expect-test = "1.5.1"

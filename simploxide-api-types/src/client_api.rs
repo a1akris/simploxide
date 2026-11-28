@@ -51,14 +51,13 @@ pub trait ClientApi: Sync {
     /// *Syntax:*
     ///
     /// ```
-    /// /_address <userId>
+    /// /_address <userId>[ pq_ratchet=on|off]
     /// ```
     fn api_create_my_address(
         &self,
-        user_id: i64,
+        command: ApiCreateMyAddress,
     ) -> impl Future<Output = Result<Arc<UserContactLinkCreatedResponse>, Self::Error>> + Send {
         async move {
-            let command = ApiCreateMyAddress { user_id };
             let response: ApiCreateMyAddressResponse = self.send(command).await?;
             Ok(response.into_inner())
         }
@@ -134,10 +133,35 @@ pub trait ClientApi: Sync {
     fn api_set_profile_address(
         &self,
         command: ApiSetProfileAddress,
-    ) -> impl Future<Output = Result<Arc<UserProfileUpdatedResponse>, Self::Error>> + Send {
+    ) -> impl Future<Output = Result<ApiSetProfileAddressResponse, Self::Error>> + Send {
         async move {
             let response: ApiSetProfileAddressResponse = self.send(command).await?;
-            Ok(response.into_inner())
+            Ok(response)
+        }
+    }
+
+    /// ### Address commands
+    ///
+    /// Bots can use these commands to automatically check and create address when initialized
+    ///
+    /// ----
+    ///
+    /// Set or remove SimpleX name of bot address. The name must be registered with the address short link.
+    ///
+    /// *Network usage*: interactive.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_set domain <userId>[ <simplexDomain>]
+    /// ```
+    fn api_set_user_domain(
+        &self,
+        command: ApiSetUserDomain,
+    ) -> impl Future<Output = Result<ApiSetUserDomainResponse, Self::Error>> + Send {
+        async move {
+            let response: ApiSetUserDomainResponse = self.send(command).await?;
+            Ok(response)
         }
     }
 
@@ -154,15 +178,13 @@ pub trait ClientApi: Sync {
     /// *Syntax:*
     ///
     /// ```
-    /// /_address_settings <userId> <json(settings)>
+    /// /_address_settings <userId>[ pq_ratchet=on|off] <json(settings)>
     /// ```
     fn api_set_address_settings(
         &self,
-        user_id: i64,
-        settings: AddressSettings,
+        command: ApiSetAddressSettings,
     ) -> impl Future<Output = Result<Arc<UserContactLinkUpdatedResponse>, Self::Error>> + Send {
         async move {
-            let command = ApiSetAddressSettings { user_id, settings };
             let response: ApiSetAddressSettingsResponse = self.send(command).await?;
             Ok(response.into_inner())
         }
@@ -305,6 +327,62 @@ pub trait ClientApi: Sync {
         }
     }
 
+    /// ### Message commands
+    ///
+    /// Commands to send, update, delete, moderate messages and set message reactions
+    ///
+    /// ----
+    ///
+    /// Share user address card
+    ///
+    /// *Network usage*: no.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_share address <str(toSendRef)>
+    /// ```
+    fn api_share_my_address(
+        &self,
+        to_send_ref: ChatRef,
+    ) -> impl Future<Output = Result<Arc<ChatMsgContentResponse>, Self::Error>> + Send {
+        async move {
+            let command = ApiShareMyAddress { to_send_ref };
+            let response: ApiShareMyAddressResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Message commands
+    ///
+    /// Commands to send, update, delete, moderate messages and set message reactions
+    ///
+    /// ----
+    ///
+    /// Share channel address
+    ///
+    /// *Network usage*: no.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_share chat content <str(shareChatRef)> <str(toSendRef)>
+    /// ```
+    fn api_share_chat_msg_content(
+        &self,
+        share_chat_ref: ChatRef,
+        to_send_ref: ChatRef,
+    ) -> impl Future<Output = Result<Arc<ChatMsgContentResponse>, Self::Error>> + Send {
+        async move {
+            let command = ApiShareChatMsgContent {
+                share_chat_ref,
+                to_send_ref,
+            };
+            let response: ApiShareChatMsgContentResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
     /// ### File commands
     ///
     /// Commands to receive and to cancel files. Files are sent as part of the message, there are no separate commands to send files.
@@ -384,6 +462,41 @@ pub trait ClientApi: Sync {
                 member_role,
             };
             let response: ApiAddMemberResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Group commands
+    ///
+    /// Commands to manage and moderate groups. These commands can be used with business chats as well - they are groups. E.g., a common scenario would be to add human agents to business chat with the customer who connected via business address.
+    ///
+    /// ----
+    ///
+    /// Add member of another group to group. Requires bot to have Admin role in the group, and direct messages allowed for its role in another group.
+    ///
+    /// *Network usage*: interactive.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_add #<groupId> #<viaGroupId> <groupMemberId> relay|observer|author|member|moderator|admin|owner
+    /// ```
+    fn api_add_member_via_group(
+        &self,
+        group_id: i64,
+        via_group_id: i64,
+        group_member_id: i64,
+        member_role: GroupMemberRole,
+    ) -> impl Future<Output = Result<Arc<SentGroupInvitationViaGroupResponse>, Self::Error>> + Send
+    {
+        async move {
+            let command = ApiAddMemberViaGroup {
+                group_id,
+                via_group_id,
+                group_member_id,
+                member_role,
+            };
+            let response: ApiAddMemberViaGroupResponse = self.send(command).await?;
             Ok(response.into_inner())
         }
     }
@@ -587,6 +700,62 @@ pub trait ClientApi: Sync {
     ///
     /// ----
     ///
+    /// Create a direct message contact with a group member.
+    ///
+    /// *Network usage*: interactive.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_create member contact #<groupId> <groupMemberId>
+    /// ```
+    fn api_create_member_contact(
+        &self,
+        group_id: i64,
+        group_member_id: i64,
+    ) -> impl Future<Output = Result<Arc<NewMemberContactResponse>, Self::Error>> + Send {
+        async move {
+            let command = ApiCreateMemberContact {
+                group_id,
+                group_member_id,
+            };
+            let response: ApiCreateMemberContactResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Group commands
+    ///
+    /// Commands to manage and moderate groups. These commands can be used with business chats as well - they are groups. E.g., a common scenario would be to add human agents to business chat with the customer who connected via business address.
+    ///
+    /// ----
+    ///
+    /// Send a direct message invitation to a group member contact.
+    ///
+    /// *Network usage*: background.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_invite member contact @<contactId>[ json <json(msgContent_)>]
+    /// ```
+    fn api_send_member_contact_invitation(
+        &self,
+        command: ApiSendMemberContactInvitation,
+    ) -> impl Future<Output = Result<Arc<NewMemberContactSentInvResponse>, Self::Error>> + Send
+    {
+        async move {
+            let response: ApiSendMemberContactInvitationResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Group commands
+    ///
+    /// Commands to manage and moderate groups. These commands can be used with business chats as well - they are groups. E.g., a common scenario would be to add human agents to business chat with the customer who connected via business address.
+    ///
+    /// ----
+    ///
     /// Create group.
     ///
     /// *Network usage*: no.
@@ -743,6 +912,32 @@ pub trait ClientApi: Sync {
         }
     }
 
+    /// ### Group commands
+    ///
+    /// Commands to manage and moderate groups. These commands can be used with business chats as well - they are groups. E.g., a common scenario would be to add human agents to business chat with the customer who connected via business address.
+    ///
+    /// ----
+    ///
+    /// Verify group domain
+    ///
+    /// *Network usage*: interactive.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_verify domain #<groupId>
+    /// ```
+    fn api_verify_group_domain(
+        &self,
+        group_id: i64,
+    ) -> impl Future<Output = Result<Arc<GroupDomainVerifiedResponse>, Self::Error>> + Send {
+        async move {
+            let command = ApiVerifyGroupDomain { group_id };
+            let response: ApiVerifyGroupDomainResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
     /// ### Group link commands
     ///
     /// These commands can be used by bots that manage multiple public groups
@@ -893,7 +1088,7 @@ pub trait ClientApi: Sync {
     /// *Syntax:*
     ///
     /// ```
-    /// /_connect plan <userId> <connectTarget>
+    /// /_connect plan <userId> <connectTarget><str(resolveMode)>[ sig=<json(linkOwnerSig)>]
     /// ```
     fn api_connect_plan(
         &self,
@@ -918,7 +1113,7 @@ pub trait ClientApi: Sync {
     /// *Syntax:*
     ///
     /// ```
-    /// /_connect <userId>[ <str(preparedLink_)>]
+    /// /_connect <userId>[ incognito=on][ <str(preparedLink_)>]
     /// ```
     fn api_connect(
         &self,
@@ -952,6 +1147,133 @@ pub trait ClientApi: Sync {
         async move {
             let response: ConnectResponse = self.send(command).await?;
             Ok(response)
+        }
+    }
+
+    /// ### Connection commands
+    ///
+    /// These commands may be used to create connections. Most bots do not need to use them - bot users will connect via bot address with auto-accept enabled.
+    ///
+    /// ----
+    ///
+    /// Prepare contact chat from link data before connecting.
+    ///
+    /// *Network usage*: no.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_prepare contact <userId> <str(connLink)>[ domain=<verifiedDomain>] <json(contactSLinkData)>
+    /// ```
+    fn api_prepare_contact(
+        &self,
+        command: ApiPrepareContact,
+    ) -> impl Future<Output = Result<Arc<NewPreparedChatResponse>, Self::Error>> + Send {
+        async move {
+            let response: ApiPrepareContactResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Connection commands
+    ///
+    /// These commands may be used to create connections. Most bots do not need to use them - bot users will connect via bot address with auto-accept enabled.
+    ///
+    /// ----
+    ///
+    /// Prepare group chat from link data before connecting.
+    ///
+    /// *Network usage*: no.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_prepare group <userId> <str(connLinkContact)>[ direct=off][ domain=<verifiedDomain>] <json(groupSLinkData)>
+    /// ```
+    fn api_prepare_group(
+        &self,
+        command: ApiPrepareGroup,
+    ) -> impl Future<Output = Result<Arc<NewPreparedChatResponse>, Self::Error>> + Send {
+        async move {
+            let response: ApiPrepareGroupResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Connection commands
+    ///
+    /// These commands may be used to create connections. Most bots do not need to use them - bot users will connect via bot address with auto-accept enabled.
+    ///
+    /// ----
+    ///
+    /// Connect to prepared contact.
+    ///
+    /// *Network usage*: interactive.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_connect contact @<contactId>[ incognito=on][ json <json(msgContent_)>]
+    /// ```
+    fn api_connect_prepared_contact(
+        &self,
+        command: ApiConnectPreparedContact,
+    ) -> impl Future<Output = Result<ApiConnectPreparedContactResponse, Self::Error>> + Send {
+        async move {
+            let response: ApiConnectPreparedContactResponse = self.send(command).await?;
+            Ok(response)
+        }
+    }
+
+    /// ### Connection commands
+    ///
+    /// These commands may be used to create connections. Most bots do not need to use them - bot users will connect via bot address with auto-accept enabled.
+    ///
+    /// ----
+    ///
+    /// Connect to prepared group.
+    ///
+    /// *Network usage*: interactive.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_connect group #<groupId>[ incognito=on][ <str(ownerContact)>][ json <json(msgContent_)>]
+    /// ```
+    fn api_connect_prepared_group(
+        &self,
+        command: ApiConnectPreparedGroup,
+    ) -> impl Future<Output = Result<Arc<StartedConnectionToGroupResponse>, Self::Error>> + Send
+    {
+        async move {
+            let response: ApiConnectPreparedGroupResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Connection commands
+    ///
+    /// These commands may be used to create connections. Most bots do not need to use them - bot users will connect via bot address with auto-accept enabled.
+    ///
+    /// ----
+    ///
+    /// Connect to existing contact via address in its profile.
+    ///
+    /// *Network usage*: interactive.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_connect contact <userId>[ incognito=on] <contactId>
+    /// ```
+    fn api_connect_contact_via_address(
+        &self,
+        command: ApiConnectContactViaAddress,
+    ) -> impl Future<Output = Result<Arc<SentInvitationToContactResponse>, Self::Error>> + Send
+    {
+        async move {
+            let response: ApiConnectContactViaAddressResponse = self.send(command).await?;
+            Ok(response.into_inner())
         }
     }
 
@@ -999,10 +1321,9 @@ pub trait ClientApi: Sync {
     /// ```
     fn api_reject_contact(
         &self,
-        contact_req_id: i64,
+        command: ApiRejectContact,
     ) -> impl Future<Output = Result<Arc<ContactRequestRejectedResponse>, Self::Error>> + Send {
         async move {
-            let command = ApiRejectContact { contact_req_id };
             let response: ApiRejectContactResponse = self.send(command).await?;
             Ok(response.into_inner())
         }
@@ -1072,7 +1393,7 @@ pub trait ClientApi: Sync {
     /// *Syntax:*
     ///
     /// ```
-    /// /_get chats <userId>[ pcc=on] <str(pagination)> <json(query)>
+    /// /_get chats <userId>[ pcc=on][ <str(pagination)>] <json(query)>
     /// ```
     fn api_get_chats(
         &self,
@@ -1080,6 +1401,117 @@ pub trait ClientApi: Sync {
     ) -> impl Future<Output = Result<Arc<ApiChatsResponse>, Self::Error>> + Send {
         async move {
             let response: ApiGetChatsResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Chat commands
+    ///
+    /// Commands to list and delete conversations.
+    ///
+    /// ----
+    ///
+    /// Get chat messages.
+    ///
+    /// *Network usage*: no.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_get chat <str(chatRef)>[ content=text|link|image|video|voice|file|report|chat] <str(chatPagination)>[ search=<search>]
+    /// ```
+    fn api_get_chat(
+        &self,
+        command: ApiGetChat,
+    ) -> impl Future<Output = Result<Arc<ApiChatResponse>, Self::Error>> + Send {
+        async move {
+            let response: ApiGetChatResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Chat commands
+    ///
+    /// Commands to list and delete conversations.
+    ///
+    /// ----
+    ///
+    /// Mark messages as read.
+    ///
+    /// *Network usage*: no.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_read chat items <str(chatRef)> <chatItemIds[0]>[,<chatItemIds[1]>...]
+    /// ```
+    fn api_chat_items_read(
+        &self,
+        chat_ref: ChatRef,
+        chat_item_ids: Vec<i64>,
+    ) -> impl Future<Output = Result<Arc<ItemsReadForChatResponse>, Self::Error>> + Send {
+        async move {
+            let command = ApiChatItemsRead {
+                chat_ref,
+                chat_item_ids,
+            };
+            let response: ApiChatItemsReadResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Chat commands
+    ///
+    /// Commands to list and delete conversations.
+    ///
+    /// ----
+    ///
+    /// Get contact information.
+    ///
+    /// *Network usage*: no.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_info @<contactId>
+    /// ```
+    fn api_contact_info(
+        &self,
+        contact_id: i64,
+    ) -> impl Future<Output = Result<Arc<ContactInfoResponse>, Self::Error>> + Send {
+        async move {
+            let command = ApiContactInfo { contact_id };
+            let response: ApiContactInfoResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Chat commands
+    ///
+    /// Commands to list and delete conversations.
+    ///
+    /// ----
+    ///
+    /// Get message information.
+    ///
+    /// *Network usage*: no.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_get item info <str(chatRef)> <chatItemId>
+    /// ```
+    fn api_get_chat_item_info(
+        &self,
+        chat_ref: ChatRef,
+        chat_item_id: i64,
+    ) -> impl Future<Output = Result<Arc<ChatItemInfoResponse>, Self::Error>> + Send {
+        async move {
+            let command = ApiGetChatItemInfo {
+                chat_ref,
+                chat_item_id,
+            };
+            let response: ApiGetChatItemInfoResponse = self.send(command).await?;
             Ok(response.into_inner())
         }
     }
@@ -1185,6 +1617,31 @@ pub trait ClientApi: Sync {
     ) -> impl Future<Output = Result<Arc<CmdOkResponse>, Self::Error>> + Send {
         async move {
             let response: ApiSetUserAutoAcceptMemberContactsResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Chat commands
+    ///
+    /// Commands to list and delete conversations.
+    ///
+    /// ----
+    ///
+    /// Set auto-accept group invitations.
+    ///
+    /// *Network usage*: no.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_set accept group invitations <userId> on|off
+    /// ```
+    fn api_set_user_auto_accept_group_invitations(
+        &self,
+        command: ApiSetUserAutoAcceptGroupInvitations,
+    ) -> impl Future<Output = Result<Arc<CmdOkResponse>, Self::Error>> + Send {
+        async move {
+            let response: ApiSetUserAutoAcceptGroupInvitationsResponse = self.send(command).await?;
             Ok(response.into_inner())
         }
     }
@@ -1372,6 +1829,38 @@ pub trait ClientApi: Sync {
         }
     }
 
+    /// ### Service commands
+    ///
+    /// Bots with a double ratchet address can answer service requests.
+    ///
+    /// ----
+    ///
+    /// Send a reply to a received service request. Returns the connection ID that correlates the reply delivery event.
+    ///
+    /// *Network usage*: background.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_service_response <userId> <requestId> <json(responseData)>
+    /// ```
+    fn api_send_service_response(
+        &self,
+        user_id: i64,
+        request_id: String,
+        response_data: JsonObject,
+    ) -> impl Future<Output = Result<Arc<ServiceReplyAcceptedResponse>, Self::Error>> + Send {
+        async move {
+            let command = ApiSendServiceResponse {
+                user_id,
+                request_id,
+                response_data,
+            };
+            let response: ApiSendServiceResponseResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
     /// ### Chat management
     ///
     /// These commands should not be used with CLI-based bots
@@ -1385,7 +1874,7 @@ pub trait ClientApi: Sync {
     /// *Syntax:*
     ///
     /// ```
-    /// /_start
+    /// /_start main=on|off[ snd_files=off][ service_requests=on]
     /// ```
     fn start_chat(
         &self,
@@ -1418,6 +1907,135 @@ pub trait ClientApi: Sync {
         async move {
             let command = ApiStopChat {};
             let response: ApiStopChatResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Chat management
+    ///
+    /// These commands should not be used with CLI-based bots
+    ///
+    /// ----
+    ///
+    /// Get network configuration.
+    ///
+    /// *Network usage*: no.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /network
+    /// ```
+    fn api_get_network_config(
+        &self,
+    ) -> impl Future<Output = Result<Arc<NetworkConfigResponse>, Self::Error>> + Send {
+        async move {
+            let command = ApiGetNetworkConfig {};
+            let response: ApiGetNetworkConfigResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Chat management
+    ///
+    /// These commands should not be used with CLI-based bots
+    ///
+    /// ----
+    ///
+    /// Set network configuration.
+    ///
+    /// *Network usage*: background.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_network <json(networkConfig)>
+    /// ```
+    fn api_set_network_config(
+        &self,
+        network_config: NetworkConfig,
+    ) -> impl Future<Output = Result<Arc<CmdOkResponse>, Self::Error>> + Send {
+        async move {
+            let command = ApiSetNetworkConfig { network_config };
+            let response: ApiSetNetworkConfigResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Chat management
+    ///
+    /// These commands should not be used with CLI-based bots
+    ///
+    /// ----
+    ///
+    /// Get user servers and chat relays, grouped by operator.
+    ///
+    /// *Network usage*: no.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /_servers <userId>
+    /// ```
+    fn api_get_user_servers(
+        &self,
+        user_id: i64,
+    ) -> impl Future<Output = Result<Arc<UserServersResponse>, Self::Error>> + Send {
+        async move {
+            let command = ApiGetUserServers { user_id };
+            let response: ApiGetUserServersResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Remote control commands
+    ///
+    /// Allows a bot to accept an incoming remote control session from a SimpleX Desktop client, giving the desktop live access to the bot's SimpleX instance.
+    ///
+    /// ----
+    ///
+    /// Connect to a remote controller using an OOB invitation link.
+    ///
+    /// *Network usage*: interactive.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /crc <remoteInvitation>
+    /// ```
+    fn connect_remote_ctrl(
+        &self,
+        remote_invitation: String,
+    ) -> impl Future<Output = Result<Arc<RemoteCtrlConnectingResponse>, Self::Error>> + Send {
+        async move {
+            let command = ConnectRemoteCtrl { remote_invitation };
+            let response: ConnectRemoteCtrlResponse = self.send(command).await?;
+            Ok(response.into_inner())
+        }
+    }
+
+    /// ### Remote control commands
+    ///
+    /// Allows a bot to accept an incoming remote control session from a SimpleX Desktop client, giving the desktop live access to the bot's SimpleX instance.
+    ///
+    /// ----
+    ///
+    /// Verify the remote controller session code to complete the connection.
+    ///
+    /// *Network usage*: no.
+    ///
+    /// *Syntax:*
+    ///
+    /// ```
+    /// /verify remote ctrl <sessionCode>
+    /// ```
+    fn verify_remote_ctrl_session(
+        &self,
+        session_code: String,
+    ) -> impl Future<Output = Result<Arc<RemoteCtrlConnectedResponse>, Self::Error>> + Send {
+        async move {
+            let command = VerifyRemoteCtrlSession { session_code };
+            let response: VerifyRemoteCtrlSessionResponse = self.send(command).await?;
             Ok(response.into_inner())
         }
     }

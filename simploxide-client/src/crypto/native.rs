@@ -46,16 +46,11 @@ impl SecretBox {
         }
 
         // Feed remaining complete 16-byte blocks directly.
-        let mut chunks = data[pos..].chunks_exact(16);
+        let (chunks, tail) = data[pos..].as_chunks::<16>();
 
-        for chunk in &mut chunks {
-            // chunk len is checked by chunks_exact
-            self.mac.update(&[
-                MacBlock::try_from(chunk).expect("chunk len is guaranteed by chunks_exact")
-            ]);
+        for chunk in chunks {
+            self.mac.update(&[MacBlock::from(*chunk)]);
         }
-
-        let tail = chunks.remainder();
 
         if !tail.is_empty() {
             self.mac_tail[..tail.len()].copy_from_slice(tail);

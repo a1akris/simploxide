@@ -4,7 +4,7 @@
 //! For lower-level access, [`connect`] and [`retry_connect`] return a [`Client`] and an
 //! [`EventStream`](crate::EventStream) directly.
 
-use std::{ffi, sync::Arc};
+use std::sync::Arc;
 
 use futures::TryFutureExt as _;
 pub use simploxide_ws_core::{
@@ -361,7 +361,7 @@ impl BotBuilder {
 
     /// Pass extra argument to the `simplex-chat` process.
     #[cfg(feature = "cli")]
-    pub fn arg(mut self, arg: impl Into<ffi::OsString>) -> Self {
+    pub fn arg(mut self, arg: impl Into<std::ffi::OsString>) -> Self {
         self.cli = self.cli.arg(arg);
         self
     }
@@ -513,7 +513,7 @@ impl BotFarmBuilder {
 
     /// Pass extra argument to the `simplex-chat` process.
     #[cfg(feature = "cli")]
-    pub fn arg(mut self, arg: impl Into<ffi::OsString>) -> Self {
+    pub fn arg(mut self, arg: impl Into<std::ffi::OsString>) -> Self {
         self.cli = self.cli.arg(arg);
         self
     }

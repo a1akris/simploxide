@@ -15,22 +15,24 @@
 //! [`ffi::BotBuilder`](crate::ffi::BotBuilder) and [`ws::BotBuilder`](crate::ws::BotBuilder).
 
 use simploxide_api_types::{
-    AddressSettings, AutoAccept, BadgeProof, CIDeleteMode, ChatListQuery, ChatPeerType,
-    ConnectionPlan, Contact, CreatedConnLink, GroupInfo, GroupMember, GroupMemberRole,
-    GroupPreferences, GroupProfile, JsonObject, LocalProfile, MsgContent, NewUser,
-    PaginationByTime, Preferences, Profile, SimplexDomainClaim, User, UserInfo,
-    client_api::{BadResponseError, ClientApi, ClientApiError as _, UndocumentedResponse},
+    AddressSettings, AutoAccept, BadgeProof, CIDeleteMode, ChatListQuery, ChatPagination,
+    ChatPeerType, ConnectionPlan, Contact, ContactShortLinkData, CreatedConnLink, GroupInfo,
+    GroupMember, GroupMemberRole, GroupPreferences, GroupProfile, GroupShortLinkData, JsonObject,
+    LinkOwnerSig, LocalProfile, MsgContent, MsgContentTag, NetworkConfig, NewUser,
+    PaginationByTime, PlanResolveMode, Preferences, Profile, SimplexDomainClaim, User, UserInfo,
+    client_api::{BadResponseError, ClientApi, ClientApiError as _},
     commands::ApiSetActiveUser,
     responses::{
         AcceptingContactRequestResponse, ActiveUserResponse, ApiChatsResponse,
-        ApiDeleteChatResponse, ApiNewPublicGroupResponse, ApiUpdateChatItemResponse,
-        ApiUpdateProfileResponse, CancelFileResponse, ChatItemReactionResponse,
-        ChatItemsDeletedResponse, CmdOkResponse, ConnectResponse, ConnectionPlanResponse,
-        ContactPrefsUpdatedResponse, ContactRequestRejectedResponse, GroupCreatedResponse,
+        ApiDeleteChatResponse, ApiNewPublicGroupResponse, ApiSetProfileAddressResponse,
+        ApiUpdateChatItemResponse, ApiUpdateProfileResponse, CancelFileResponse,
+        ChatItemReactionResponse, ChatItemsDeletedResponse, ChatMsgContentResponse, CmdOkResponse,
+        ConnectResponse, ConnectionPlanResponse, ContactPrefsUpdatedResponse,
+        ContactRequestRejectedResponse, GroupCreatedResponse, GroupDomainVerifiedResponse,
         GroupLinkCreatedResponse, GroupLinkDeletedResponse, GroupUpdatedResponse,
         InvitationResponse, LeftMemberUserResponse, MemberAcceptedResponse,
         MembersBlockedForAllUserResponse, MembersRoleUserResponse, SentGroupInvitationResponse,
-        UserAcceptedGroupSentResponse, UserDeletedMembersResponse, UserProfileUpdatedResponse,
+        ServiceReplyAcceptedResponse, UserAcceptedGroupSentResponse, UserDeletedMembersResponse,
     },
 };
 
@@ -40,8 +42,13 @@ use futures::{FutureExt as _, TryFutureExt as _};
 
 use crate::{
     ext::{
-        AcceptFileBuilder, AddGroupRelaysResponse, ClientApiExt as _, DeleteMode,
-        GetGroupRelaysResponse, GroupLinkResult, Reaction,
+        AcceptFileBuilder, AddGroupRelaysResponse, AddMemberViaGroupResponse, ClientApiExt as _,
+        ConnectContactViaAddressResponse, ConnectPreparedContactResponse,
+        ConnectPreparedGroupResponse, ContactInfoResult, CreateMemberContactResponse, DeleteMode,
+        GetChatResponse, GetGroupRelaysResponse, GetMessageInfoResponse, GetUserServersResponse,
+        GroupLinkResult, MarkMessagesReadResponse, NetworkConfigResult, Notify,
+        PrepareContactResponse, PrepareGroupResponse, Reaction,
+        SendMemberContactInvitationResponse, SetNetworkConfigResponse, SetUserDomainResponse,
     },
     id::{
         ChatId, ContactId, ContactRequestId, FileId, GroupId, MemberId, MessageId, RelayId, UserId,
@@ -233,6 +240,7 @@ impl<C: ClientApi> Bot<C> {
                 }),
                 auto_reply: (!welcome_message.is_empty())
                     .then(|| MsgContent::make_text(welcome_message)),
+                chat_layout: None,
                 undocumented: Default::default(),
             })
             .await?;
@@ -300,29 +308,39 @@ impl<C: ClientApi> Bot<C> {
 
     /// Initiates the connection sequence.
     ///
-    /// - If contact is already connected returns either [UndocumentedResponse::Documented] with
-    ///   [ConnectResponse::ContactAlreadyExists] or [UndocumentedResponse::Undocumented] with some
-    ///   other responses(_this is an upstream mistake, SimpleX docs don't list all possible
-    ///   responses for this method_).
+    /// - If contact is already connected returns [ConnectResponse::ContactAlreadyExists].
     ///
-    /// - If contact is not connected returns [UndocumentedResponse::Documented] with one of the
-    ///   remaining [ConnectResponse] variants. The implementation must listen for
-    ///   [crate::events::ContactConnected] or [crate::events::UserJoinedGroup] to confirm the
-    ///   connection.
+    /// - If contact is not connected returns one of the other [ConnectResponse] variants. The
+    ///   implementation must listen for [crate::events::ContactConnected] or
+    ///   [crate::events::UserJoinedGroup] to confirm the connection.
     pub fn initiate_connection(
         &self,
         link: impl Into<String>,
-    ) -> impl Future<Output = Result<UndocumentedResponse<ConnectResponse>, C::Error>> {
+    ) -> impl Future<Output = Result<ConnectResponse, C::Error>> {
         self.client.initiate_connection(link)
     }
 
     /// Inspect a SimpleX target before connecting: resolves its type (name, contact address, group link,
     /// or 1-time invitation) and reports whether the bot is already connected via it.
-    pub fn check_connection_plan(
+    ///
+    /// Uses [`PlanResolveMode::AllGroups`]: the bot will follow group links even when already a member.
+    /// For explicit control over resolve mode and link ownership, use [`Self::connection_plan_full`].
+    pub fn connection_plan(
         &self,
         target: impl Into<String>,
     ) -> impl Future<Output = Result<Arc<ConnectionPlanResponse>, C::Error>> {
         self.client.connection_plan(self.user_id(), target)
+    }
+
+    /// Like [`Self::connection_plan`] but exposes all [`ApiConnectPlan`](simploxide_api_types::commands::ApiConnectPlan) arguments.
+    pub fn connection_plan_full(
+        &self,
+        target: impl Into<String>,
+        resolve_mode: PlanResolveMode,
+        link_owner_sig: Option<LinkOwnerSig>,
+    ) -> impl Future<Output = Result<Arc<ConnectionPlanResponse>, C::Error>> {
+        self.client
+            .connection_plan_full(self.user_id(), target, resolve_mode, link_owner_sig)
     }
 
     /// Initiate a connection only if [`ConnectionPlan`] satisfies the predicate. For example, this
@@ -342,17 +360,15 @@ impl<C: ClientApi> Bot<C> {
         &self,
         link: impl Into<String>,
         predicate: F,
-    ) -> Result<Connection, C::Error> {
+    ) -> Result<ConnectResponse, C::Error> {
         let link = link.into();
-        let plan_resp = self.check_connection_plan(link.clone()).await?;
+        let plan_resp = self.connection_plan(link.clone()).await?;
 
         if !predicate(&plan_resp.connection_plan) {
-            return Ok(Connection::Rejected(plan_resp));
+            return Ok(ConnectResponse::ConnectionPlan(plan_resp));
         }
 
-        self.initiate_connection(link)
-            .await
-            .map(Connection::Initiated)
+        self.initiate_connection(link).await
     }
 
     /// Create one-time-invitation link. Can be used for admin-access or for private connections
@@ -381,16 +397,17 @@ impl<C: ClientApi> Bot<C> {
             .map_ok(|resp| extract_address(&resp.contact_link.conn_link_contact))
     }
 
+    /// Returns the existing address, or creates a new one.
+    ///
+    /// New addresses always use the full PQ address DR format. If an address already exists
+    /// its format is preserved(call [`Bot::configure_address`] to migrate it)
     pub async fn get_or_create_address(&self) -> Result<String, C::Error> {
         match self.address().await {
             Ok(address) => Ok(address),
             Err(e)
                 if e.bad_response()
-                    .and_then(|e| {
-                        e.chat_error().and_then(|e| {
-                            e.error_store().map(|e| e.is_user_contact_link_not_found())
-                        })
-                    })
+                    .and_then(|e| e.chat_error())
+                    .and_then(|e| e.error_store().map(|e| e.is_user_contact_link_not_found()))
                     .unwrap_or(false) =>
             {
                 self.create_address().await
@@ -411,14 +428,14 @@ impl<C: ClientApi> Bot<C> {
     /// Make address visible in bot/user profile
     pub fn publish_address(
         &self,
-    ) -> impl Future<Output = Result<Arc<UserProfileUpdatedResponse>, C::Error>> {
+    ) -> impl Future<Output = Result<ApiSetProfileAddressResponse, C::Error>> {
         self.client.publish_address(self.user_id())
     }
 
     /// Hide address from bot/user profile
     pub fn hide_address(
         &self,
-    ) -> impl Future<Output = Result<Arc<UserProfileUpdatedResponse>, C::Error>> {
+    ) -> impl Future<Output = Result<ApiSetProfileAddressResponse, C::Error>> {
         self.client.hide_address(self.user_id())
     }
 
@@ -590,12 +607,13 @@ impl<C: ClientApi> Bot<C> {
         self.client.accept_contact(contact_request_id)
     }
 
-    /// Reject contact request
+    /// Reject contact request. Pass [`Notify::Yes`] to send a rejection notification to the requester.
     pub fn reject_contact<CRID: Into<ContactRequestId>>(
         &self,
         contact_request_id: CRID,
+        notify: Notify,
     ) -> impl Future<Output = Result<Arc<ContactRequestRejectedResponse>, C::Error>> {
-        self.client.reject_contact(contact_request_id)
+        self.client.reject_contact(contact_request_id, notify)
     }
 
     /// Send a message. See the [`messages`](crate::messages) module for details
@@ -793,6 +811,50 @@ impl<C: ClientApi> Bot<C> {
             .set_auto_accept_member_contacts(self.user_id(), on)
     }
 
+    /// Enable or disable automatically accepting group invitations.
+    pub fn set_auto_accept_group_invitations(
+        &self,
+        on: bool,
+    ) -> impl Future<Output = Result<Arc<CmdOkResponse>, C::Error>> {
+        self.client
+            .set_auto_accept_group_invitations(self.user_id(), on)
+    }
+
+    /// Share the bot's address card into a chat.
+    pub fn share_address<CID: Into<ChatId>>(
+        &self,
+        to: CID,
+    ) -> impl Future<Output = Result<Arc<ChatMsgContentResponse>, C::Error>> {
+        self.client.share_address(to)
+    }
+
+    /// Share the content of one chat into another chat.
+    pub fn share_chat_content<SRC: Into<ChatId>, DST: Into<ChatId>>(
+        &self,
+        from: SRC,
+        to: DST,
+    ) -> impl Future<Output = Result<Arc<ChatMsgContentResponse>, C::Error>> {
+        self.client.share_chat_content(from, to)
+    }
+
+    /// Verify the SimpleX name domain of a group.
+    pub fn verify_group_domain<GID: Into<GroupId>>(
+        &self,
+        group_id: GID,
+    ) -> impl Future<Output = Result<Arc<GroupDomainVerifiedResponse>, C::Error>> {
+        self.client.verify_group_domain(group_id)
+    }
+
+    /// Send a reply to a received service request.
+    pub fn send_service_response(
+        &self,
+        request_id: String,
+        response_data: JsonObject,
+    ) -> impl Future<Output = Result<Arc<ServiceReplyAcceptedResponse>, C::Error>> {
+        self.client
+            .send_service_response(self.user_id(), request_id, response_data)
+    }
+
     /// Sends a group invitation to a contact.
     pub fn add_member<GID: Into<GroupId>, CID: Into<ContactId>>(
         &self,
@@ -953,7 +1015,7 @@ impl<C: ClientApi> Bot<C> {
     }
 
     /// *WARN:* the current impl does full group scan because the Bot API doesn't expose a method to
-    /// get gropu by ID.
+    /// get group profile by ID.
     pub async fn update_group_profile_with<GID, F>(
         &self,
         group_id: GID,
@@ -1083,10 +1145,10 @@ impl<C: ClientApi> Bot<C> {
     /// for large databases as it avoids loading all records into memory at once.
     pub fn get_chats(
         &self,
-        pagination: PaginationByTime,
         query: ChatListQuery,
+        pagination: Option<PaginationByTime>,
     ) -> impl Future<Output = Result<Arc<ApiChatsResponse>, C::Error>> {
-        self.client.get_chats(self.user_id(), pagination, query)
+        self.client.get_chats(self.user_id(), query, pagination)
     }
 
     /// Get a list of default user relays
@@ -1108,6 +1170,171 @@ impl<C: ClientApi> Bot<C> {
         link: &str,
     ) -> impl Future<Output = Result<(), crate::remote::CtrlError<C::Error>>> {
         handle.accept_remote_ctrl(&self.client, link)
+    }
+
+    /// Set or remove the SimpleX name registered for the bot's address.
+    pub fn set_user_domain(
+        &self,
+        domain: Option<String>,
+    ) -> impl Future<Output = SetUserDomainResponse<C>> {
+        self.client.set_user_domain(self.user_id(), domain)
+    }
+
+    /// Invite a member from another group into a group. Requires Admin role in the target group
+    /// and direct messages allowed in the source group.
+    pub fn add_member_via_group<GID: Into<GroupId>, VGID: Into<GroupId>, MID: Into<MemberId>>(
+        &self,
+        group_id: GID,
+        via_group_id: VGID,
+        member_id: MID,
+        role: GroupMemberRole,
+    ) -> impl Future<Output = AddMemberViaGroupResponse<C>> {
+        self.client
+            .add_member_via_group(group_id, via_group_id, member_id, role)
+    }
+
+    /// Create a direct message contact with a group member.
+    pub fn create_member_contact<GID: Into<GroupId>, MID: Into<MemberId>>(
+        &self,
+        group_id: GID,
+        member_id: MID,
+    ) -> impl Future<Output = CreateMemberContactResponse<C>> {
+        self.client.create_member_contact(group_id, member_id)
+    }
+
+    /// Send a direct message invitation to a group member contact. Pass `None` for no message.
+    pub fn send_member_contact_invitation<CID: Into<ContactId>>(
+        &self,
+        contact_id: CID,
+        msg: Option<MsgContent>,
+    ) -> impl Future<Output = SendMemberContactInvitationResponse<C>> {
+        self.client.send_member_contact_invitation(contact_id, msg)
+    }
+
+    /// Prepare a contact chat from link data before connecting.
+    pub fn prepare_contact(
+        &self,
+        conn_link: CreatedConnLink,
+        contact_data: ContactShortLinkData,
+    ) -> impl Future<Output = PrepareContactResponse<C>> {
+        self.client
+            .prepare_contact(self.user_id(), conn_link, contact_data)
+    }
+
+    /// Prepare a group chat from link data before connecting.
+    pub fn prepare_group(
+        &self,
+        conn_link: CreatedConnLink,
+        group_data: GroupShortLinkData,
+    ) -> impl Future<Output = PrepareGroupResponse<C>> {
+        self.client
+            .prepare_group(self.user_id(), conn_link, group_data)
+    }
+
+    /// Connect to a prepared contact.
+    pub fn connect_prepared_contact<CID: Into<ContactId>>(
+        &self,
+        contact_id: CID,
+    ) -> impl Future<Output = ConnectPreparedContactResponse<C>> {
+        self.client.connect_prepared_contact(contact_id)
+    }
+
+    /// Connect to a prepared group.
+    pub fn connect_prepared_group<GID: Into<GroupId>>(
+        &self,
+        group_id: GID,
+    ) -> impl Future<Output = ConnectPreparedGroupResponse<C>> {
+        self.client.connect_prepared_group(group_id)
+    }
+
+    /// Connect to an existing contact via their profile address.
+    pub fn connect_contact_via_address<CID: Into<ContactId>>(
+        &self,
+        contact_id: CID,
+    ) -> impl Future<Output = ConnectContactViaAddressResponse<C>> {
+        self.client
+            .connect_contact_via_address(self.user_id(), contact_id)
+    }
+
+    /// Fetch chat messages with pagination.
+    pub fn get_chat<CID: Into<ChatId>>(
+        &self,
+        chat_id: CID,
+        pagination: ChatPagination,
+    ) -> impl Future<Output = GetChatResponse<C>> {
+        self.client.get_chat(chat_id, pagination)
+    }
+
+    /// Fetch chat messages filtered by content type.
+    pub fn get_chat_filtered<CID: Into<ChatId>>(
+        &self,
+        chat_id: CID,
+        pagination: ChatPagination,
+        content_tag: MsgContentTag,
+    ) -> impl Future<Output = GetChatResponse<C>> {
+        self.client
+            .get_chat_filtered(chat_id, pagination, content_tag)
+    }
+
+    /// Mark multiple messages as read.
+    pub fn mark_messages_read<CID: Into<ChatId>, I: IntoIterator<Item = MessageId>>(
+        &self,
+        chat_id: CID,
+        message_ids: I,
+    ) -> impl Future<Output = MarkMessagesReadResponse<C>> {
+        self.client.mark_messages_read(chat_id, message_ids)
+    }
+
+    /// Mark a single message as read.
+    pub fn mark_message_read<CID: Into<ChatId>, MID: Into<MessageId>>(
+        &self,
+        chat_id: CID,
+        message_id: MID,
+    ) -> impl Future<Output = MarkMessagesReadResponse<C>> {
+        self.client.mark_message_read(chat_id, message_id)
+    }
+
+    /// Get contact information and connection statistics.
+    pub fn contact_info<CID: Into<ContactId>>(
+        &self,
+        contact_id: CID,
+    ) -> impl Future<Output = ContactInfoResult<C>> {
+        self.client.contact_info(contact_id)
+    }
+
+    /// Get detailed information about a specific message.
+    pub fn get_message_info<CID: Into<ChatId>, MID: Into<MessageId>>(
+        &self,
+        chat_id: CID,
+        message_id: MID,
+    ) -> impl Future<Output = GetMessageInfoResponse<C>> {
+        self.client.get_message_info(chat_id, message_id)
+    }
+
+    /// Get the current network configuration.
+    pub fn network_config(&self) -> impl Future<Output = NetworkConfigResult<C>> {
+        self.client.network_config()
+    }
+
+    /// Set network configuration.
+    pub fn set_network_config(
+        &self,
+        config: NetworkConfig,
+    ) -> impl Future<Output = SetNetworkConfigResponse<C>> {
+        self.client.set_network_config(config)
+    }
+
+    /// Update the current network config(passed in the closure)
+    pub fn update_network_config<F: FnOnce(&mut NetworkConfig)>(
+        &self,
+        f: F,
+    ) -> impl Future<Output = SetNetworkConfigResponse<C>> {
+        self.client.update_network_config(f)
+    }
+
+    /// Get user servers and chat relays grouped by operator.
+    pub fn get_user_servers(&self) -> impl Future<Output = GetUserServersResponse<C>> {
+        self.client.get_user_servers(self.user_id())
     }
 }
 
@@ -1328,37 +1555,6 @@ pub enum BotProfileSettings {
     Preferences(Preferences),
     /// Replace the entire profile.
     FullProfile(Profile),
-}
-
-pub enum Connection {
-    Initiated(UndocumentedResponse<ConnectResponse>),
-    Rejected(Arc<ConnectionPlanResponse>),
-}
-
-impl Connection {
-    pub fn rejected(&self) -> Option<&ConnectionPlan> {
-        if let Self::Rejected(resp) = self {
-            Some(&resp.connection_plan)
-        } else {
-            None
-        }
-    }
-
-    pub fn initiated(&self) -> Option<&UndocumentedResponse<ConnectResponse>> {
-        if let Self::Initiated(resp) = self {
-            Some(resp)
-        } else {
-            None
-        }
-    }
-
-    pub fn is_rejected(&self) -> bool {
-        self.rejected().is_some()
-    }
-
-    pub fn is_initiated(&self) -> bool {
-        self.initiated().is_some()
-    }
 }
 
 fn extract_address(link: &CreatedConnLink) -> String {

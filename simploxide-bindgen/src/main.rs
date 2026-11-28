@@ -108,6 +108,8 @@ fn generate_types(types_md: &str) -> Result<(), Box<dyn Error>> {
             }
 
             syntax = hack_discriminated_union_syntax(t)
+        } else if let ApiType::Enum(ref t) = api_type {
+            syntax = hack_enum_syntax(t)
         }
 
         if api_type.is_error() {
@@ -118,7 +120,7 @@ fn generate_types(types_md: &str) -> Result<(), Box<dyn Error>> {
             error_types.push(api_type.name().to_owned());
         } else {
             writeln!(lib_rs, "{}", api_type)?;
-            if let Some(syntax) = syntax.or(api_type.command_syntax_impl()?) {
+            if let Some(syntax) = syntax.or_else(|| api_type.command_syntax_impl().ok().flatten()) {
                 writeln!(lib_rs, "{syntax}\n")?;
             }
 
@@ -439,6 +441,66 @@ impl CommandSyntax for PaginationByTime {
                 write!(buf, "{count}").unwrap();
             },
             Self::Undocumented(_) => {}
+        }
+    }
+}
+"#
+            .to_owned(),
+        )
+    } else if du.name == "ChatPagination" {
+        Some(
+            r#"
+impl CommandSyntax for ChatPagination {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        match self {
+            Self::Last { count, .. } => {
+                buf.push_str("count=");
+                write!(buf, "{count}").unwrap();
+            },
+            Self::After { chat_item_id, count, .. } => {
+                write!(buf, "after={chat_item_id} count={count}").unwrap();
+            },
+            Self::Before { chat_item_id, count, .. } => {
+                write!(buf, "before={chat_item_id} count={count}").unwrap();
+            },
+            Self::Around { chat_item_id, count, .. } => {
+                write!(buf, "around={chat_item_id} count={count}").unwrap();
+            },
+            Self::Initial { count, .. } => {
+                buf.push_str("initial=");
+                write!(buf, "{count}").unwrap();
+            },
+            Self::Undocumented(_) => {}
+        }
+    }
+}
+"#
+            .to_owned(),
+        )
+    } else {
+        None
+    }
+}
+
+/// TODO: PlanResolveMode uses Choice-style syntax where each variant maps to a full CLI token
+/// (e.g. " resolve=allGroups") rather than a bare value. The lexer splits on spaces so it can't
+/// parse " resolve=allGroups| resolve=never|" as a single EnumSubstitutions token. Remove this
+/// once simplex-chat fixes its doc generator to emit bare values ("allGroups|never") and the
+/// Unknown (default/omit) variant is excluded from the syntax list.
+fn hack_enum_syntax(en: &types::EnumType) -> Option<String> {
+    if en.name == "PlanResolveMode" {
+        Some(
+            r#"
+impl CommandSyntax for PlanResolveMode {
+    const COMMAND_BUF_SIZE: usize = 16;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        match self {
+            Self::AllGroups => buf.push_str(" resolve=allGroups"),
+            Self::Unknown => {}
+            Self::Never => buf.push_str(" resolve=never"),
         }
     }
 }

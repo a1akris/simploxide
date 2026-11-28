@@ -65,7 +65,7 @@ impl Interpretable for ApiType {
 impl Interpretable for EnumType {
     fn command_syntax_impl(&self) -> Result<Option<String>, String> {
         self.syntax
-            .bind(EnumInterpreter::with_offset(self, 8))
+            .bind(EnumInterpreter::new(self, "self", 8))
             .prelude(|_, code_buffer| {
                 bufwriteln!(code_buffer, "impl CommandSyntax for {} {{", self.name);
                 bufwriteln!(code_buffer, :>4, "const COMMAND_BUF_SIZE: usize = 16;",);
@@ -405,30 +405,31 @@ impl<SI: SyntaxInterpreter> BindExt<SI> for str {
 type VariantName<'a> = &'a str;
 type VariantLiteral<'a> = &'a str;
 
-struct EnumInterpreter<'a> {
+struct EnumInterpreter<'a, 'b> {
     typ: &'a EnumType,
+    subject: &'b str,
     offset: usize,
 }
 
-impl<'a> EnumInterpreter<'a> {
-    fn with_offset(typ: &'a EnumType, offset: usize) -> Self {
-        Self { typ, offset }
+impl<'a, 'b> EnumInterpreter<'a, 'b> {
+    fn new(typ: &'a EnumType, subject: &'b str, offset: usize) -> Self {
+        Self {
+            typ,
+            subject,
+            offset,
+        }
     }
 
     fn interpret_subs(
         &self,
         subs: &EnumSubstitutions,
-        from_field: Option<&Field>,
         code_buffer: &mut String,
     ) -> Result<(), EnumInterpreterErr> {
-        let (accessor, enum_ref) = match from_field {
-            Some(field) => (format!(".{}", field.rust_name), self.typ.name.as_str()),
-            None => (String::new(), "Self"),
-        };
-
+        let subject = &self.subject;
+        let enum_ref = &self.typ.name;
         let offset = self.offset;
 
-        bufwriteln!(code_buffer, :>offset, "match self{accessor} {{");
+        bufwriteln!(code_buffer, :>offset, "match {subject} {{");
         for (var_name, literal) in self.variant_substitutions(subs)? {
             bufwriteln!(code_buffer, :>offset + 4, "{enum_ref}::{var_name} => {{");
             interpret_literal(literal, offset + 8, code_buffer);
@@ -461,7 +462,7 @@ impl<'a> EnumInterpreter<'a> {
     }
 }
 
-impl<'this> SyntaxInterpreter for EnumInterpreter<'this> {
+impl<'this, 'subj> SyntaxInterpreter for EnumInterpreter<'this, 'subj> {
     type Error = EnumInterpreterErr;
     type ContextData = ();
 
@@ -483,7 +484,7 @@ impl<'this> SyntaxInterpreter for EnumInterpreter<'this> {
         _ctx: Option<&mut Self::ContextData>,
         out: &mut String,
     ) -> SyntaxInterpreterResult<'a, (), Self::Error> {
-        self.interpret_subs(&enum_subs, None, out)
+        self.interpret_subs(&enum_subs, out)
             .map_err(SyntaxInterpreterError::Custom)?;
 
         Ok(())
@@ -643,31 +644,45 @@ impl<'this> SyntaxInterpreter for RecordInterpreter<'this> {
         ctx: Option<&mut Self::ContextData>,
         out: &mut String,
     ) -> SyntaxInterpreterResult<'a, (), Self::Error> {
-        if ctx.is_some() {
-            // Add on demand
-            return Err(SyntaxInterpreterError::Custom(format!(
-                "Enum substitutions are unsupported in optional contexts, but got {el:?}",
-            )));
-        }
-
         let field = self.current_field(el)?;
 
-        if !field.is_compound() {
-            return Err(SyntaxInterpreterError::Custom(format!(
-                "Expected a enum field but got a {:?} field while processing {el:?}",
-                field.typ,
-            )));
+        match ctx {
+            Some(frame) => {
+                if !field.is_optional() {
+                    return Err(SyntaxInterpreterError::Custom(format!(
+                        "Expected an optional enum field in optional context, but got {:?} for {el:?}",
+                        field.typ,
+                    )));
+                }
+                let ad_hoc_enum = EnumType::new(
+                    field.base_type().to_owned(),
+                    enum_subs.iter().map(EnumVariant::from_api_name).collect(),
+                );
+                frame.cond_kind = CondKind::Opt(field);
+                EnumInterpreter::new(&ad_hoc_enum, &field.rust_name, self.offset)
+                    .interpret_subs(&enum_subs, &mut frame.buffer)
+                    .map_err(|e| SyntaxInterpreterError::Custom(e.to_string()))?;
+            }
+            None => {
+                if !field.is_compound() {
+                    return Err(SyntaxInterpreterError::Custom(format!(
+                        "Expected a compound enum field but got {:?} for {el:?}",
+                        field.typ,
+                    )));
+                }
+                let ad_hoc_enum = EnumType::new(
+                    field.typ.clone(),
+                    enum_subs.iter().map(EnumVariant::from_api_name).collect(),
+                );
+                EnumInterpreter::new(
+                    &ad_hoc_enum,
+                    &format!("self.{}", field.rust_name),
+                    self.offset,
+                )
+                .interpret_subs(&enum_subs, out)
+                .map_err(|e| SyntaxInterpreterError::Custom(e.to_string()))?;
+            }
         }
-
-        let ad_hoc_enum = EnumType::new(
-            field.typ.clone(),
-            enum_subs.iter().map(EnumVariant::from_api_name).collect(),
-        );
-
-        let interpreter = EnumInterpreter::with_offset(&ad_hoc_enum, self.offset);
-        interpreter
-            .interpret_subs(&enum_subs, Some(field), out)
-            .map_err(|e| SyntaxInterpreterError::Custom(e.to_string()))?;
 
         self.curr_field_ix += 1;
         Ok(())

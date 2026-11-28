@@ -16,9 +16,8 @@ out="$OUT_DIR/bindings.rs"
 
 bindgen \
     --no-copy '.*' \
-    ./simplex-chat/packages/simplex-chat-nodejs/cpp/simplex.h \
+    ./include/simplex_ffi.h \
     -o "$OUT_DIR/bindings.rs" \
-    -- -x c++
 
 echo "written: $out"
 

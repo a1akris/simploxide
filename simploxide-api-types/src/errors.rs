@@ -411,6 +411,174 @@ pub struct AgentErrorTypeCriticalRef<'a> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 #[non_exhaustive]
+pub enum AgentServiceError {
+    #[serde(rename = "rejected")]
+    Rejected {
+        #[serde(rename = "rejectReason")]
+        reject_reason: String,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "timeout")]
+    Timeout,
+    #[serde(rename = "noPendingRequest")]
+    NoPendingRequest,
+    #[serde(rename = "notDRAddress")]
+    NotDrAddress,
+    #[serde(rename = "badSignature")]
+    BadSignature,
+    #[serde(untagged)]
+    Undocumented(JsonObject),
+}
+
+impl AgentServiceError {
+    pub fn rejected(&self) -> Option<&String> {
+        if let Self::Rejected { reject_reason, .. } = self {
+            Some(reject_reason)
+        } else {
+            None
+        }
+    }
+    pub fn is_timeout(&self) -> bool {
+        matches!(self, Self::Timeout)
+    }
+    pub fn is_no_pending_request(&self) -> bool {
+        matches!(self, Self::NoPendingRequest)
+    }
+    pub fn is_not_dr_address(&self) -> bool {
+        matches!(self, Self::NotDrAddress)
+    }
+    pub fn is_bad_signature(&self) -> bool {
+        matches!(self, Self::BadSignature)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub enum BadgeRedeemError {
+    #[serde(rename = "invalidCode")]
+    InvalidCode,
+    #[serde(rename = "invalidReceipt")]
+    InvalidReceipt,
+    #[serde(rename = "serviceNotConfigured")]
+    ServiceNotConfigured,
+    #[serde(rename = "badgeActive")]
+    BadgeActive,
+    #[serde(rename = "storePurchaseOpen")]
+    StorePurchaseOpen,
+    #[serde(rename = "serviceError")]
+    ServiceError {
+        #[serde(rename = "serviceError")]
+        service_error: BadgeServiceErrorCode,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "invalidResponse")]
+    InvalidResponse {
+        #[serde(rename = "message")]
+        message: String,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
+    #[serde(rename = "unknownKeyIndex")]
+    UnknownKeyIndex,
+    #[serde(rename = "credentialNotVerified")]
+    CredentialNotVerified,
+    #[serde(untagged)]
+    Undocumented(JsonObject),
+}
+
+impl BadgeRedeemError {
+    pub fn is_invalid_code(&self) -> bool {
+        matches!(self, Self::InvalidCode)
+    }
+    pub fn is_invalid_receipt(&self) -> bool {
+        matches!(self, Self::InvalidReceipt)
+    }
+    pub fn is_service_not_configured(&self) -> bool {
+        matches!(self, Self::ServiceNotConfigured)
+    }
+    pub fn is_badge_active(&self) -> bool {
+        matches!(self, Self::BadgeActive)
+    }
+    pub fn is_store_purchase_open(&self) -> bool {
+        matches!(self, Self::StorePurchaseOpen)
+    }
+    pub fn service_error(&self) -> Option<&BadgeServiceErrorCode> {
+        if let Self::ServiceError { service_error, .. } = self {
+            Some(service_error)
+        } else {
+            None
+        }
+    }
+    pub fn invalid_response(&self) -> Option<&String> {
+        if let Self::InvalidResponse { message, .. } = self {
+            Some(message)
+        } else {
+            None
+        }
+    }
+    pub fn is_unknown_key_index(&self) -> bool {
+        matches!(self, Self::UnknownKeyIndex)
+    }
+    pub fn is_credential_not_verified(&self) -> bool {
+        matches!(self, Self::CredentialNotVerified)
+    }
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum BadgeServiceErrorCode {
+    #[default]
+    #[serde(rename = "bad_request")]
+    BadRequest,
+    #[serde(rename = "unsupported_version")]
+    UnsupportedVersion,
+    #[serde(rename = "unknown_purchase_key")]
+    UnknownPurchaseKey,
+    #[serde(rename = "unknown_offer_id")]
+    UnknownOfferId,
+    #[serde(rename = "offer_disabled")]
+    OfferDisabled,
+    #[serde(rename = "offer_mismatch")]
+    OfferMismatch,
+    #[serde(rename = "product_unavailable")]
+    ProductUnavailable,
+    #[serde(rename = "payment_not_entitled")]
+    PaymentNotEntitled,
+    #[serde(rename = "payment_pending")]
+    PaymentPending,
+    #[serde(rename = "provider_unavailable")]
+    ProviderUnavailable,
+    #[serde(rename = "provider_not_configured")]
+    ProviderNotConfigured,
+    #[serde(rename = "rate_limited")]
+    RateLimited,
+    #[serde(rename = "code_invalid")]
+    CodeInvalid,
+    #[serde(rename = "code_used")]
+    CodeUsed,
+    #[serde(rename = "code_expired")]
+    CodeExpired,
+    #[serde(rename = "receipt_invalid")]
+    ReceiptInvalid,
+    #[serde(rename = "receipt_used")]
+    ReceiptUsed,
+    #[serde(rename = "transfer_limited")]
+    TransferLimited,
+    #[serde(rename = "test_purchase")]
+    TestPurchase,
+    #[serde(rename = "internal")]
+    Internal,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[non_exhaustive]
 pub enum BrokerErrorType {
     #[serde(rename = "RESPONSE")]
     Response {
@@ -1036,6 +1204,14 @@ pub enum ChatErrorType {
         #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
         undocumented: JsonObject,
     },
+    #[serde(rename = "badgeRedeemError")]
+    BadgeRedeemError {
+        #[serde(rename = "badgeRedeemError")]
+        badge_redeem_error: BadgeRedeemError,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
     #[serde(rename = "agentCommandError")]
     AgentCommandError {
         #[serde(rename = "message")]
@@ -1564,6 +1740,16 @@ impl ChatErrorType {
     pub fn command_error(&self) -> Option<&String> {
         if let Self::CommandError { message, .. } = self {
             Some(message)
+        } else {
+            None
+        }
+    }
+    pub fn badge_redeem_error(&self) -> Option<&BadgeRedeemError> {
+        if let Self::BadgeRedeemError {
+            badge_redeem_error, ..
+        } = self
+        {
+            Some(badge_redeem_error)
         } else {
             None
         }
@@ -2562,7 +2748,13 @@ impl RcvMsgError {
 #[non_exhaustive]
 pub enum SMPAgentError {
     #[serde(rename = "A_MESSAGE")]
-    AMessage,
+    AMessage {
+        #[serde(rename = "messageErr")]
+        message_err: String,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
     #[serde(rename = "A_PROHIBITED")]
     AProhibited {
         #[serde(rename = "prohibitedErr")]
@@ -2605,13 +2797,25 @@ pub enum SMPAgentError {
         #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
         undocumented: JsonObject,
     },
+    #[serde(rename = "A_SERVICE")]
+    AService {
+        #[serde(rename = "serviceError")]
+        service_error: AgentServiceError,
+
+        #[serde(flatten, skip_serializing_if = "JsonObject::is_null")]
+        undocumented: JsonObject,
+    },
     #[serde(untagged)]
     Undocumented(JsonObject),
 }
 
 impl SMPAgentError {
-    pub fn is_a_message(&self) -> bool {
-        matches!(self, Self::AMessage)
+    pub fn a_message(&self) -> Option<&String> {
+        if let Self::AMessage { message_err, .. } = self {
+            Some(message_err)
+        } else {
+            None
+        }
     }
     pub fn a_prohibited(&self) -> Option<&String> {
         if let Self::AProhibited { prohibited_err, .. } = self {
@@ -2647,6 +2851,13 @@ impl SMPAgentError {
     pub fn a_queue(&self) -> Option<&String> {
         if let Self::AQueue { queue_err, .. } = self {
             Some(queue_err)
+        } else {
+            None
+        }
+    }
+    pub fn a_service(&self) -> Option<&AgentServiceError> {
+        if let Self::AService { service_error, .. } = self {
+            Some(service_error)
         } else {
             None
         }
@@ -4366,6 +4577,9 @@ macro_rules! impl_error {
 impl_error!(
     AgentCryptoError,
     AgentErrorType,
+    AgentServiceError,
+    BadgeRedeemError,
+    BadgeServiceErrorCode,
     BrokerErrorType,
     ChatError,
     ChatErrorType,

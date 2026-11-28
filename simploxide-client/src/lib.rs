@@ -325,9 +325,7 @@ impl<P> EventStream<P> {
     }
 
     fn set_all(&mut self, new: bool) {
-        for old in &mut self.kind_filter {
-            *old = new;
-        }
+        self.kind_filter.fill(new);
     }
 
     fn matches_user_filter(&self, owner: Option<id::UserId>) -> bool {

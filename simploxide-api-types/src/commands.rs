@@ -14,12 +14,23 @@ use std::fmt::Write;
 /// *Syntax:*
 ///
 /// ```
-/// /_address <userId>
+/// /_address <userId>[ pq_ratchet=on|off]
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 pub struct ApiCreateMyAddress {
     pub user_id: i64,
+    pub pq_ratchet: Option<bool>,
+}
+
+impl ApiCreateMyAddress {
+    /// Creates a command with all `Option` parameters set to `None` and all `bool` parameters set to false
+    pub fn new(user_id: i64) -> Self {
+        Self {
+            user_id,
+            pq_ratchet: None,
+        }
+    }
 }
 
 impl CommandSyntax for ApiCreateMyAddress {
@@ -28,6 +39,15 @@ impl CommandSyntax for ApiCreateMyAddress {
     fn append_command_syntax(&self, buf: &mut String) {
         buf.push_str("/_address ");
         write!(buf, "{}", self.user_id).unwrap();
+        if let Some(pq_ratchet) = &self.pq_ratchet {
+            buf.push(' ');
+            buf.push_str("pq_ratchet=");
+            if *pq_ratchet {
+                buf.push_str("on");
+            } else {
+                buf.push_str("off");
+            }
+        }
     }
 }
 
@@ -144,6 +164,52 @@ impl CommandSyntax for ApiSetProfileAddress {
 ///
 /// ----
 ///
+/// Set or remove SimpleX name of bot address. The name must be registered with the address short link.
+///
+/// *Network usage*: interactive.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_set domain <userId>[ <simplexDomain>]
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiSetUserDomain {
+    pub user_id: i64,
+    pub simplex_domain: Option<String>,
+}
+
+impl ApiSetUserDomain {
+    /// Creates a command with all `Option` parameters set to `None` and all `bool` parameters set to false
+    pub fn new(user_id: i64) -> Self {
+        Self {
+            user_id,
+            simplex_domain: None,
+        }
+    }
+}
+
+impl CommandSyntax for ApiSetUserDomain {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_set ");
+        buf.push_str("domain ");
+        write!(buf, "{}", self.user_id).unwrap();
+        if let Some(simplex_domain) = &self.simplex_domain {
+            buf.push(' ');
+            write!(buf, "{}", simplex_domain).unwrap();
+        }
+    }
+}
+
+/// ### Address commands
+///
+/// Bots can use these commands to automatically check and create address when initialized
+///
+/// ----
+///
 /// Set bot address settings.
 ///
 /// *Network usage*: interactive.
@@ -151,13 +217,25 @@ impl CommandSyntax for ApiSetProfileAddress {
 /// *Syntax:*
 ///
 /// ```
-/// /_address_settings <userId> <json(settings)>
+/// /_address_settings <userId>[ pq_ratchet=on|off] <json(settings)>
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 pub struct ApiSetAddressSettings {
     pub user_id: i64,
+    pub pq_ratchet: Option<bool>,
     pub settings: AddressSettings,
+}
+
+impl ApiSetAddressSettings {
+    /// Creates a command with all `Option` parameters set to `None` and all `bool` parameters set to false
+    pub fn new(user_id: i64, settings: AddressSettings) -> Self {
+        Self {
+            user_id,
+            pq_ratchet: None,
+            settings,
+        }
+    }
 }
 
 impl CommandSyntax for ApiSetAddressSettings {
@@ -166,6 +244,15 @@ impl CommandSyntax for ApiSetAddressSettings {
     fn append_command_syntax(&self, buf: &mut String) {
         buf.push_str("/_address_settings ");
         write!(buf, "{}", self.user_id).unwrap();
+        if let Some(pq_ratchet) = &self.pq_ratchet {
+            buf.push(' ');
+            buf.push_str("pq_ratchet=");
+            if *pq_ratchet {
+                buf.push_str("on");
+            } else {
+                buf.push_str("off");
+            }
+        }
         buf.push(' ');
         // SAFETY: serde_json guarantees to produce valid UTF-8 sequences
         unsafe {
@@ -459,6 +546,72 @@ impl CommandSyntax for ApiChatItemReaction {
     }
 }
 
+/// ### Message commands
+///
+/// Commands to send, update, delete, moderate messages and set message reactions
+///
+/// ----
+///
+/// Share user address card
+///
+/// *Network usage*: no.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_share address <str(toSendRef)>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiShareMyAddress {
+    pub to_send_ref: ChatRef,
+}
+
+impl CommandSyntax for ApiShareMyAddress {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_share ");
+        buf.push_str("address ");
+        self.to_send_ref.append_command_syntax(buf);
+    }
+}
+
+/// ### Message commands
+///
+/// Commands to send, update, delete, moderate messages and set message reactions
+///
+/// ----
+///
+/// Share channel address
+///
+/// *Network usage*: no.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_share chat content <str(shareChatRef)> <str(toSendRef)>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiShareChatMsgContent {
+    pub share_chat_ref: ChatRef,
+    pub to_send_ref: ChatRef,
+}
+
+impl CommandSyntax for ApiShareChatMsgContent {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_share ");
+        buf.push_str("chat ");
+        buf.push_str("content ");
+        self.share_chat_ref.append_command_syntax(buf);
+        buf.push(' ');
+        self.to_send_ref.append_command_syntax(buf);
+    }
+}
+
 /// ### File commands
 ///
 /// Commands to receive and to cancel files. Files are sent as part of the message, there are no separate commands to send files.
@@ -595,6 +748,69 @@ impl CommandSyntax for ApiAddMember {
         write!(buf, "{}", self.group_id).unwrap();
         buf.push(' ');
         write!(buf, "{}", self.contact_id).unwrap();
+        buf.push(' ');
+        match self.member_role {
+            GroupMemberRole::Relay => {
+                buf.push_str("relay");
+            }
+            GroupMemberRole::Observer => {
+                buf.push_str("observer");
+            }
+            GroupMemberRole::Author => {
+                buf.push_str("author");
+            }
+            GroupMemberRole::Member => {
+                buf.push_str("member");
+            }
+            GroupMemberRole::Moderator => {
+                buf.push_str("moderator");
+            }
+            GroupMemberRole::Admin => {
+                buf.push_str("admin");
+            }
+            GroupMemberRole::Owner => {
+                buf.push_str("owner");
+            }
+        }
+    }
+}
+
+/// ### Group commands
+///
+/// Commands to manage and moderate groups. These commands can be used with business chats as well - they are groups. E.g., a common scenario would be to add human agents to business chat with the customer who connected via business address.
+///
+/// ----
+///
+/// Add member of another group to group. Requires bot to have Admin role in the group, and direct messages allowed for its role in another group.
+///
+/// *Network usage*: interactive.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_add #<groupId> #<viaGroupId> <groupMemberId> relay|observer|author|member|moderator|admin|owner
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiAddMemberViaGroup {
+    pub group_id: i64,
+    pub via_group_id: i64,
+    pub group_member_id: i64,
+    pub member_role: GroupMemberRole,
+}
+
+impl CommandSyntax for ApiAddMemberViaGroup {
+    const COMMAND_BUF_SIZE: usize = 256;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_add ");
+        buf.push('#');
+        write!(buf, "{}", self.group_id).unwrap();
+        buf.push(' ');
+        buf.push('#');
+        write!(buf, "{}", self.via_group_id).unwrap();
+        buf.push(' ');
+        write!(buf, "{}", self.group_member_id).unwrap();
         buf.push(' ');
         match self.member_role {
             GroupMemberRole::Relay => {
@@ -966,6 +1182,94 @@ impl CommandSyntax for ApiListMembers {
 ///
 /// ----
 ///
+/// Create a direct message contact with a group member.
+///
+/// *Network usage*: interactive.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_create member contact #<groupId> <groupMemberId>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiCreateMemberContact {
+    pub group_id: i64,
+    pub group_member_id: i64,
+}
+
+impl CommandSyntax for ApiCreateMemberContact {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_create ");
+        buf.push_str("member ");
+        buf.push_str("contact ");
+        buf.push('#');
+        write!(buf, "{}", self.group_id).unwrap();
+        buf.push(' ');
+        write!(buf, "{}", self.group_member_id).unwrap();
+    }
+}
+
+/// ### Group commands
+///
+/// Commands to manage and moderate groups. These commands can be used with business chats as well - they are groups. E.g., a common scenario would be to add human agents to business chat with the customer who connected via business address.
+///
+/// ----
+///
+/// Send a direct message invitation to a group member contact.
+///
+/// *Network usage*: background.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_invite member contact @<contactId>[ json <json(msgContent_)>]
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiSendMemberContactInvitation {
+    pub contact_id: i64,
+    pub msg_content: Option<MsgContent>,
+}
+
+impl ApiSendMemberContactInvitation {
+    /// Creates a command with all `Option` parameters set to `None` and all `bool` parameters set to false
+    pub fn new(contact_id: i64) -> Self {
+        Self {
+            contact_id,
+            msg_content: None,
+        }
+    }
+}
+
+impl CommandSyntax for ApiSendMemberContactInvitation {
+    const COMMAND_BUF_SIZE: usize = 1024;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_invite ");
+        buf.push_str("member ");
+        buf.push_str("contact ");
+        buf.push('@');
+        write!(buf, "{}", self.contact_id).unwrap();
+        if let Some(msg_content) = &self.msg_content {
+            buf.push(' ');
+            buf.push_str("json ");
+            // SAFETY: serde_json guarantees to produce valid UTF-8 sequences
+            unsafe {
+                serde_json::to_writer(buf.as_mut_vec(), &msg_content).unwrap();
+            }
+        }
+    }
+}
+
+/// ### Group commands
+///
+/// Commands to manage and moderate groups. These commands can be used with business chats as well - they are groups. E.g., a common scenario would be to add human agents to business chat with the customer who connected via business address.
+///
+/// ----
+///
 /// Create group.
 ///
 /// *Network usage*: no.
@@ -1221,6 +1525,38 @@ impl CommandSyntax for ApiUpdateGroupProfile {
     }
 }
 
+/// ### Group commands
+///
+/// Commands to manage and moderate groups. These commands can be used with business chats as well - they are groups. E.g., a common scenario would be to add human agents to business chat with the customer who connected via business address.
+///
+/// ----
+///
+/// Verify group domain
+///
+/// *Network usage*: interactive.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_verify domain #<groupId>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiVerifyGroupDomain {
+    pub group_id: i64,
+}
+
+impl CommandSyntax for ApiVerifyGroupDomain {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_verify ");
+        buf.push_str("domain ");
+        buf.push('#');
+        write!(buf, "{}", self.group_id).unwrap();
+    }
+}
+
 /// ### Group link commands
 ///
 /// These commands can be used by bots that manage multiple public groups
@@ -1459,7 +1795,7 @@ impl CommandSyntax for ApiAddContact {
 /// *Syntax:*
 ///
 /// ```
-/// /_connect plan <userId> <connectTarget>
+/// /_connect plan <userId> <connectTarget><str(resolveMode)>[ sig=<json(linkOwnerSig)>]
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
@@ -1483,7 +1819,7 @@ impl ApiConnectPlan {
 }
 
 impl CommandSyntax for ApiConnectPlan {
-    const COMMAND_BUF_SIZE: usize = 256;
+    const COMMAND_BUF_SIZE: usize = 1024;
 
     fn append_command_syntax(&self, buf: &mut String) {
         buf.push_str("/_connect ");
@@ -1496,6 +1832,15 @@ impl CommandSyntax for ApiConnectPlan {
             self.connect_target.as_deref().unwrap_or_default()
         )
         .unwrap();
+        self.resolve_mode.append_command_syntax(buf);
+        if let Some(link_owner_sig) = &self.link_owner_sig {
+            buf.push(' ');
+            buf.push_str("sig=");
+            // SAFETY: serde_json guarantees to produce valid UTF-8 sequences
+            unsafe {
+                serde_json::to_writer(buf.as_mut_vec(), &link_owner_sig).unwrap();
+            }
+        }
     }
 }
 
@@ -1512,7 +1857,7 @@ impl CommandSyntax for ApiConnectPlan {
 /// *Syntax:*
 ///
 /// ```
-/// /_connect <userId>[ <str(preparedLink_)>]
+/// /_connect <userId>[ incognito=on][ <str(preparedLink_)>]
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
@@ -1539,6 +1884,11 @@ impl CommandSyntax for ApiConnect {
     fn append_command_syntax(&self, buf: &mut String) {
         buf.push_str("/_connect ");
         write!(buf, "{}", self.user_id).unwrap();
+        if self.incognito {
+            buf.push(' ');
+            buf.push_str("incognito=");
+            buf.push_str("on");
+        }
         if let Some(prepared_link) = &self.prepared_link {
             buf.push(' ');
             prepared_link.append_command_syntax(buf);
@@ -1596,6 +1946,310 @@ impl CommandSyntax for Connect {
 ///
 /// ----
 ///
+/// Prepare contact chat from link data before connecting.
+///
+/// *Network usage*: no.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_prepare contact <userId> <str(connLink)>[ domain=<verifiedDomain>] <json(contactSLinkData)>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiPrepareContact {
+    pub user_id: i64,
+    pub conn_link: CreatedConnLink,
+    pub verified_domain: Option<String>,
+    pub contact_s_link_data: ContactShortLinkData,
+}
+
+impl ApiPrepareContact {
+    /// Creates a command with all `Option` parameters set to `None` and all `bool` parameters set to false
+    pub fn new(
+        user_id: i64,
+        conn_link: CreatedConnLink,
+        contact_s_link_data: ContactShortLinkData,
+    ) -> Self {
+        Self {
+            user_id,
+            conn_link,
+            verified_domain: None,
+            contact_s_link_data,
+        }
+    }
+}
+
+impl CommandSyntax for ApiPrepareContact {
+    const COMMAND_BUF_SIZE: usize = 1024;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_prepare ");
+        buf.push_str("contact ");
+        write!(buf, "{}", self.user_id).unwrap();
+        buf.push(' ');
+        self.conn_link.append_command_syntax(buf);
+        if let Some(verified_domain) = &self.verified_domain {
+            buf.push(' ');
+            buf.push_str("domain=");
+            write!(buf, "{}", verified_domain).unwrap();
+        }
+        buf.push(' ');
+        // SAFETY: serde_json guarantees to produce valid UTF-8 sequences
+        unsafe {
+            serde_json::to_writer(buf.as_mut_vec(), &self.contact_s_link_data).unwrap();
+        }
+    }
+}
+
+/// ### Connection commands
+///
+/// These commands may be used to create connections. Most bots do not need to use them - bot users will connect via bot address with auto-accept enabled.
+///
+/// ----
+///
+/// Prepare group chat from link data before connecting.
+///
+/// *Network usage*: no.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_prepare group <userId> <str(connLinkContact)>[ direct=off][ domain=<verifiedDomain>] <json(groupSLinkData)>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiPrepareGroup {
+    pub user_id: i64,
+    pub conn_link_contact: CreatedConnLink,
+    pub direct: bool,
+    pub verified_domain: Option<String>,
+    pub group_s_link_data: GroupShortLinkData,
+}
+
+impl ApiPrepareGroup {
+    /// Creates a command with all `Option` parameters set to `None` and all `bool` parameters set to false
+    pub fn new(
+        user_id: i64,
+        conn_link_contact: CreatedConnLink,
+        group_s_link_data: GroupShortLinkData,
+    ) -> Self {
+        Self {
+            user_id,
+            conn_link_contact,
+            direct: false,
+            verified_domain: None,
+            group_s_link_data,
+        }
+    }
+}
+
+impl CommandSyntax for ApiPrepareGroup {
+    const COMMAND_BUF_SIZE: usize = 1024;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_prepare ");
+        buf.push_str("group ");
+        write!(buf, "{}", self.user_id).unwrap();
+        buf.push(' ');
+        self.conn_link_contact.append_command_syntax(buf);
+        if !self.direct {
+            buf.push(' ');
+            buf.push_str("direct=");
+            buf.push_str("off");
+        }
+        if let Some(verified_domain) = &self.verified_domain {
+            buf.push(' ');
+            buf.push_str("domain=");
+            write!(buf, "{}", verified_domain).unwrap();
+        }
+        buf.push(' ');
+        // SAFETY: serde_json guarantees to produce valid UTF-8 sequences
+        unsafe {
+            serde_json::to_writer(buf.as_mut_vec(), &self.group_s_link_data).unwrap();
+        }
+    }
+}
+
+/// ### Connection commands
+///
+/// These commands may be used to create connections. Most bots do not need to use them - bot users will connect via bot address with auto-accept enabled.
+///
+/// ----
+///
+/// Connect to prepared contact.
+///
+/// *Network usage*: interactive.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_connect contact @<contactId>[ incognito=on][ json <json(msgContent_)>]
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiConnectPreparedContact {
+    pub contact_id: i64,
+    pub incognito: bool,
+    pub msg_content: Option<MsgContent>,
+}
+
+impl ApiConnectPreparedContact {
+    /// Creates a command with all `Option` parameters set to `None` and all `bool` parameters set to false
+    pub fn new(contact_id: i64) -> Self {
+        Self {
+            contact_id,
+            incognito: false,
+            msg_content: None,
+        }
+    }
+}
+
+impl CommandSyntax for ApiConnectPreparedContact {
+    const COMMAND_BUF_SIZE: usize = 1024;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_connect ");
+        buf.push_str("contact ");
+        buf.push('@');
+        write!(buf, "{}", self.contact_id).unwrap();
+        if self.incognito {
+            buf.push(' ');
+            buf.push_str("incognito=");
+            buf.push_str("on");
+        }
+        if let Some(msg_content) = &self.msg_content {
+            buf.push(' ');
+            buf.push_str("json ");
+            // SAFETY: serde_json guarantees to produce valid UTF-8 sequences
+            unsafe {
+                serde_json::to_writer(buf.as_mut_vec(), &msg_content).unwrap();
+            }
+        }
+    }
+}
+
+/// ### Connection commands
+///
+/// These commands may be used to create connections. Most bots do not need to use them - bot users will connect via bot address with auto-accept enabled.
+///
+/// ----
+///
+/// Connect to prepared group.
+///
+/// *Network usage*: interactive.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_connect group #<groupId>[ incognito=on][ <str(ownerContact)>][ json <json(msgContent_)>]
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiConnectPreparedGroup {
+    pub group_id: i64,
+    pub incognito: bool,
+    pub owner_contact: Option<GroupOwnerContact>,
+    pub msg_content: Option<MsgContent>,
+}
+
+impl ApiConnectPreparedGroup {
+    /// Creates a command with all `Option` parameters set to `None` and all `bool` parameters set to false
+    pub fn new(group_id: i64) -> Self {
+        Self {
+            group_id,
+            incognito: false,
+            owner_contact: None,
+            msg_content: None,
+        }
+    }
+}
+
+impl CommandSyntax for ApiConnectPreparedGroup {
+    const COMMAND_BUF_SIZE: usize = 1024;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_connect ");
+        buf.push_str("group ");
+        buf.push('#');
+        write!(buf, "{}", self.group_id).unwrap();
+        if self.incognito {
+            buf.push(' ');
+            buf.push_str("incognito=");
+            buf.push_str("on");
+        }
+        if let Some(owner_contact) = &self.owner_contact {
+            buf.push(' ');
+            owner_contact.append_command_syntax(buf);
+        }
+        if let Some(msg_content) = &self.msg_content {
+            buf.push(' ');
+            buf.push_str("json ");
+            // SAFETY: serde_json guarantees to produce valid UTF-8 sequences
+            unsafe {
+                serde_json::to_writer(buf.as_mut_vec(), &msg_content).unwrap();
+            }
+        }
+    }
+}
+
+/// ### Connection commands
+///
+/// These commands may be used to create connections. Most bots do not need to use them - bot users will connect via bot address with auto-accept enabled.
+///
+/// ----
+///
+/// Connect to existing contact via address in its profile.
+///
+/// *Network usage*: interactive.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_connect contact <userId>[ incognito=on] <contactId>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiConnectContactViaAddress {
+    pub user_id: i64,
+    pub incognito: bool,
+    pub contact_id: i64,
+}
+
+impl ApiConnectContactViaAddress {
+    /// Creates a command with all `Option` parameters set to `None` and all `bool` parameters set to false
+    pub fn new(user_id: i64, contact_id: i64) -> Self {
+        Self {
+            user_id,
+            incognito: false,
+            contact_id,
+        }
+    }
+}
+
+impl CommandSyntax for ApiConnectContactViaAddress {
+    const COMMAND_BUF_SIZE: usize = 256;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_connect ");
+        buf.push_str("contact ");
+        write!(buf, "{}", self.user_id).unwrap();
+        if self.incognito {
+            buf.push(' ');
+            buf.push_str("incognito=");
+            buf.push_str("on");
+        }
+        buf.push(' ');
+        write!(buf, "{}", self.contact_id).unwrap();
+    }
+}
+
+/// ### Connection commands
+///
+/// These commands may be used to create connections. Most bots do not need to use them - bot users will connect via bot address with auto-accept enabled.
+///
+/// ----
+///
 /// Accept contact request.
 ///
 /// *Network usage*: interactive.
@@ -1639,6 +2293,17 @@ impl CommandSyntax for ApiAcceptContact {
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 pub struct ApiRejectContact {
     pub contact_req_id: i64,
+    pub notify: bool,
+}
+
+impl ApiRejectContact {
+    /// Creates a command with all `Option` parameters set to `None` and all `bool` parameters set to false
+    pub fn new(contact_req_id: i64) -> Self {
+        Self {
+            contact_req_id,
+            notify: false,
+        }
+    }
 }
 
 impl CommandSyntax for ApiRejectContact {
@@ -1745,24 +2410,24 @@ impl CommandSyntax for ApiListGroups {
 /// *Syntax:*
 ///
 /// ```
-/// /_get chats <userId>[ pcc=on] <str(pagination)> <json(query)>
+/// /_get chats <userId>[ pcc=on][ <str(pagination)>] <json(query)>
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 pub struct ApiGetChats {
     pub user_id: i64,
     pub pending_connections: bool,
-    pub pagination: PaginationByTime,
+    pub pagination: Option<PaginationByTime>,
     pub query: ChatListQuery,
 }
 
 impl ApiGetChats {
     /// Creates a command with all `Option` parameters set to `None` and all `bool` parameters set to false
-    pub fn new(user_id: i64, pagination: PaginationByTime, query: ChatListQuery) -> Self {
+    pub fn new(user_id: i64, query: ChatListQuery) -> Self {
         Self {
             user_id,
             pending_connections: false,
-            pagination,
+            pagination: None,
             query,
         }
     }
@@ -1780,13 +2445,206 @@ impl CommandSyntax for ApiGetChats {
             buf.push_str("pcc=");
             buf.push_str("on");
         }
-        buf.push(' ');
-        self.pagination.append_command_syntax(buf);
+        if let Some(pagination) = &self.pagination {
+            buf.push(' ');
+            pagination.append_command_syntax(buf);
+        }
         buf.push(' ');
         // SAFETY: serde_json guarantees to produce valid UTF-8 sequences
         unsafe {
             serde_json::to_writer(buf.as_mut_vec(), &self.query).unwrap();
         }
+    }
+}
+
+/// ### Chat commands
+///
+/// Commands to list and delete conversations.
+///
+/// ----
+///
+/// Get chat messages.
+///
+/// *Network usage*: no.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_get chat <str(chatRef)>[ content=text|link|image|video|voice|file|report|chat] <str(chatPagination)>[ search=<search>]
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiGetChat {
+    pub chat_ref: ChatRef,
+    pub content_tag: Option<MsgContentTag>,
+    pub chat_pagination: ChatPagination,
+    pub search: Option<String>,
+}
+
+impl ApiGetChat {
+    /// Creates a command with all `Option` parameters set to `None` and all `bool` parameters set to false
+    pub fn new(chat_ref: ChatRef, chat_pagination: ChatPagination) -> Self {
+        Self {
+            chat_ref,
+            content_tag: None,
+            chat_pagination,
+            search: None,
+        }
+    }
+}
+
+impl CommandSyntax for ApiGetChat {
+    const COMMAND_BUF_SIZE: usize = 256;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_get ");
+        buf.push_str("chat ");
+        self.chat_ref.append_command_syntax(buf);
+        if let Some(content_tag) = &self.content_tag {
+            buf.push(' ');
+            buf.push_str("content=");
+            match content_tag {
+                MsgContentTag::Text => {
+                    buf.push_str("text");
+                }
+                MsgContentTag::Link => {
+                    buf.push_str("link");
+                }
+                MsgContentTag::Image => {
+                    buf.push_str("image");
+                }
+                MsgContentTag::Video => {
+                    buf.push_str("video");
+                }
+                MsgContentTag::Voice => {
+                    buf.push_str("voice");
+                }
+                MsgContentTag::File => {
+                    buf.push_str("file");
+                }
+                MsgContentTag::Report => {
+                    buf.push_str("report");
+                }
+                MsgContentTag::Chat => {
+                    buf.push_str("chat");
+                }
+            }
+        }
+        buf.push(' ');
+        self.chat_pagination.append_command_syntax(buf);
+        if let Some(search) = &self.search {
+            buf.push(' ');
+            buf.push_str("search=");
+            write!(buf, "{}", search).unwrap();
+        }
+    }
+}
+
+/// ### Chat commands
+///
+/// Commands to list and delete conversations.
+///
+/// ----
+///
+/// Mark messages as read.
+///
+/// *Network usage*: no.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_read chat items <str(chatRef)> <chatItemIds[0]>[,<chatItemIds[1]>...]
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiChatItemsRead {
+    pub chat_ref: ChatRef,
+    pub chat_item_ids: Vec<i64>,
+}
+
+impl CommandSyntax for ApiChatItemsRead {
+    const COMMAND_BUF_SIZE: usize = 256;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_read ");
+        buf.push_str("chat ");
+        buf.push_str("items ");
+        self.chat_ref.append_command_syntax(buf);
+        buf.push(' ');
+        let mut iter = self.chat_item_ids.iter();
+        if let Some(el) = iter.next() {
+            write!(buf, "{el}").unwrap();
+        }
+        for el in iter {
+            buf.push(',');
+            write!(buf, "{el}").unwrap();
+        }
+    }
+}
+
+/// ### Chat commands
+///
+/// Commands to list and delete conversations.
+///
+/// ----
+///
+/// Get contact information.
+///
+/// *Network usage*: no.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_info @<contactId>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiContactInfo {
+    pub contact_id: i64,
+}
+
+impl CommandSyntax for ApiContactInfo {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_info ");
+        buf.push('@');
+        write!(buf, "{}", self.contact_id).unwrap();
+    }
+}
+
+/// ### Chat commands
+///
+/// Commands to list and delete conversations.
+///
+/// ----
+///
+/// Get message information.
+///
+/// *Network usage*: no.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_get item info <str(chatRef)> <chatItemId>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiGetChatItemInfo {
+    pub chat_ref: ChatRef,
+    pub chat_item_id: i64,
+}
+
+impl CommandSyntax for ApiGetChatItemInfo {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_get ");
+        buf.push_str("item ");
+        buf.push_str("info ");
+        self.chat_ref.append_command_syntax(buf);
+        buf.push(' ');
+        write!(buf, "{}", self.chat_item_id).unwrap();
     }
 }
 
@@ -1963,6 +2821,56 @@ impl CommandSyntax for ApiSetUserAutoAcceptMemberContacts {
         buf.push_str("accept ");
         buf.push_str("member ");
         buf.push_str("contacts ");
+        write!(buf, "{}", self.user_id).unwrap();
+        buf.push(' ');
+        if self.on_off {
+            buf.push_str("on");
+        } else {
+            buf.push_str("off");
+        }
+    }
+}
+
+/// ### Chat commands
+///
+/// Commands to list and delete conversations.
+///
+/// ----
+///
+/// Set auto-accept group invitations.
+///
+/// *Network usage*: no.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_set accept group invitations <userId> on|off
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiSetUserAutoAcceptGroupInvitations {
+    pub user_id: i64,
+    pub on_off: bool,
+}
+
+impl ApiSetUserAutoAcceptGroupInvitations {
+    /// Creates a command with all `Option` parameters set to `None` and all `bool` parameters set to false
+    pub fn new(user_id: i64) -> Self {
+        Self {
+            user_id,
+            on_off: false,
+        }
+    }
+}
+
+impl CommandSyntax for ApiSetUserAutoAcceptGroupInvitations {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_set ");
+        buf.push_str("accept ");
+        buf.push_str("group ");
+        buf.push_str("invitations ");
         write!(buf, "{}", self.user_id).unwrap();
         buf.push(' ');
         if self.on_off {
@@ -2241,6 +3149,45 @@ impl CommandSyntax for ApiSetContactPrefs {
     }
 }
 
+/// ### Service commands
+///
+/// Bots with a double ratchet address can answer service requests.
+///
+/// ----
+///
+/// Send a reply to a received service request. Returns the connection ID that correlates the reply delivery event.
+///
+/// *Network usage*: background.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_service_response <userId> <requestId> <json(responseData)>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiSendServiceResponse {
+    pub user_id: i64,
+    pub request_id: String,
+    pub response_data: JsonObject,
+}
+
+impl CommandSyntax for ApiSendServiceResponse {
+    const COMMAND_BUF_SIZE: usize = 1024;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_service_response ");
+        write!(buf, "{}", self.user_id).unwrap();
+        buf.push(' ');
+        write!(buf, "{}", self.request_id).unwrap();
+        buf.push(' ');
+        // SAFETY: serde_json guarantees to produce valid UTF-8 sequences
+        unsafe {
+            serde_json::to_writer(buf.as_mut_vec(), &self.response_data).unwrap();
+        }
+    }
+}
+
 /// ### Chat management
 ///
 /// These commands should not be used with CLI-based bots
@@ -2254,13 +3201,14 @@ impl CommandSyntax for ApiSetContactPrefs {
 /// *Syntax:*
 ///
 /// ```
-/// /_start
+/// /_start main=on|off[ snd_files=off][ service_requests=on]
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "bon", derive(::bon::Builder))]
 pub struct StartChat {
     pub main_app: bool,
     pub enable_snd_files: bool,
+    pub service_requests: bool,
 }
 
 impl StartChat {
@@ -2269,15 +3217,32 @@ impl StartChat {
         Self {
             main_app: false,
             enable_snd_files: false,
+            service_requests: false,
         }
     }
 }
 
 impl CommandSyntax for StartChat {
-    const COMMAND_BUF_SIZE: usize = 64;
+    const COMMAND_BUF_SIZE: usize = 256;
 
     fn append_command_syntax(&self, buf: &mut String) {
-        buf.push_str("/_start");
+        buf.push_str("/_start ");
+        buf.push_str("main=");
+        if self.main_app {
+            buf.push_str("on");
+        } else {
+            buf.push_str("off");
+        }
+        if !self.enable_snd_files {
+            buf.push(' ');
+            buf.push_str("snd_files=");
+            buf.push_str("off");
+        }
+        if self.service_requests {
+            buf.push(' ');
+            buf.push_str("service_requests=");
+            buf.push_str("on");
+        }
     }
 }
 
@@ -2305,5 +3270,157 @@ impl CommandSyntax for ApiStopChat {
 
     fn append_command_syntax(&self, buf: &mut String) {
         buf.push_str("/_stop");
+    }
+}
+
+/// ### Chat management
+///
+/// These commands should not be used with CLI-based bots
+///
+/// ----
+///
+/// Get network configuration.
+///
+/// *Network usage*: no.
+///
+/// *Syntax:*
+///
+/// ```
+/// /network
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiGetNetworkConfig {}
+
+impl CommandSyntax for ApiGetNetworkConfig {
+    const COMMAND_BUF_SIZE: usize = 0;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/network");
+    }
+}
+
+/// ### Chat management
+///
+/// These commands should not be used with CLI-based bots
+///
+/// ----
+///
+/// Set network configuration.
+///
+/// *Network usage*: background.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_network <json(networkConfig)>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiSetNetworkConfig {
+    pub network_config: NetworkConfig,
+}
+
+impl CommandSyntax for ApiSetNetworkConfig {
+    const COMMAND_BUF_SIZE: usize = 1024;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_network ");
+        // SAFETY: serde_json guarantees to produce valid UTF-8 sequences
+        unsafe {
+            serde_json::to_writer(buf.as_mut_vec(), &self.network_config).unwrap();
+        }
+    }
+}
+
+/// ### Chat management
+///
+/// These commands should not be used with CLI-based bots
+///
+/// ----
+///
+/// Get user servers and chat relays, grouped by operator.
+///
+/// *Network usage*: no.
+///
+/// *Syntax:*
+///
+/// ```
+/// /_servers <userId>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ApiGetUserServers {
+    pub user_id: i64,
+}
+
+impl CommandSyntax for ApiGetUserServers {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/_servers ");
+        write!(buf, "{}", self.user_id).unwrap();
+    }
+}
+
+/// ### Remote control commands
+///
+/// Allows a bot to accept an incoming remote control session from a SimpleX Desktop client, giving the desktop live access to the bot's SimpleX instance.
+///
+/// ----
+///
+/// Connect to a remote controller using an OOB invitation link.
+///
+/// *Network usage*: interactive.
+///
+/// *Syntax:*
+///
+/// ```
+/// /crc <remoteInvitation>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct ConnectRemoteCtrl {
+    pub remote_invitation: String,
+}
+
+impl CommandSyntax for ConnectRemoteCtrl {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/crc ");
+        write!(buf, "{}", self.remote_invitation).unwrap();
+    }
+}
+
+/// ### Remote control commands
+///
+/// Allows a bot to accept an incoming remote control session from a SimpleX Desktop client, giving the desktop live access to the bot's SimpleX instance.
+///
+/// ----
+///
+/// Verify the remote controller session code to complete the connection.
+///
+/// *Network usage*: no.
+///
+/// *Syntax:*
+///
+/// ```
+/// /verify remote ctrl <sessionCode>
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "bon", derive(::bon::Builder))]
+pub struct VerifyRemoteCtrlSession {
+    pub session_code: String,
+}
+
+impl CommandSyntax for VerifyRemoteCtrlSession {
+    const COMMAND_BUF_SIZE: usize = 64;
+
+    fn append_command_syntax(&self, buf: &mut String) {
+        buf.push_str("/verify ");
+        buf.push_str("remote ");
+        buf.push_str("ctrl ");
+        write!(buf, "{}", self.session_code).unwrap();
     }
 }
