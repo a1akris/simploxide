@@ -896,10 +896,10 @@ mod tests {
 
                 fn append_command_syntax(&self, buf: &mut String) {
                     match self {
-                        Self::Hi => {
+                        Greeting::Hi => {
                             buf.push_str("Hello,");
                         }
-                        Self::Bye => {
+                        Greeting::Bye => {
                             buf.push_str("Goodbye,");
                         }
                     }
