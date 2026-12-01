@@ -140,6 +140,7 @@ pub mod ws;
 pub mod xftp;
 
 pub mod bot;
+pub mod command_dispatch;
 pub mod dispatcher;
 pub mod est_size;
 pub mod ext;
