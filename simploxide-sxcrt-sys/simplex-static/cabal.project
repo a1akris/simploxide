@@ -1,12 +1,12 @@
 source-repository-package
     type: git
     location: https://github.com/simplex-chat/simplex-chat
-    tag: 8fb20b7b2d7b73ee476e76d2abf1d9a508c6f39c
+    tag: 2dac6c6598e0898d63003ba9c7a37b0daccd4f65
 
 source-repository-package
     type: git
     location: https://github.com/simplex-chat/simplexmq.git
-    tag: 76c2bd113ea7f27c304e021ecbca5f06d2d0df80
+    tag: 30d3edf0e272c2da0af64f83dce9b7d53a5f1eb2
 
 source-repository-package
     type: git
