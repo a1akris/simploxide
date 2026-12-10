@@ -2,15 +2,15 @@ use simploxide_ffi_core::{DbOpts, DefaultUser};
 
 #[tokio::test]
 async fn smoke() {
-    let _ = std::fs::remove_dir_all("./test_db");
-    std::fs::create_dir("./test_db").unwrap();
+    let _ = std::fs::remove_dir_all("./test_db/smoke");
+    std::fs::create_dir_all("./test_db/smoke").unwrap();
 
     let (client, mut events) = simploxide_ffi_core::init(
         DefaultUser {
             display_name: "Test".to_owned(),
             is_bot: true,
         },
-        DbOpts::unencrypted("./test_db/smoke"),
+        DbOpts::unencrypted("./test_db/smoke/db"),
     )
     .await
     .unwrap();

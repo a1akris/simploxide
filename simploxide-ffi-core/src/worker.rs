@@ -1,18 +1,25 @@
-use simploxide_sxcrt_sys::{CallError, InitError, SimpleXChat};
 use slab::Slab;
 
+use simploxide_sxcrt_sys::SimpleXChat;
+
+use crate::{
+    CallError, ChatCommand, CmdReceiver, DbOpts, DefaultUser, EventTransmitter, InitError,
+    RawClient, RawEventQueue, ShutdownEmitter, SysCallError, SysInitError, WorkerConfig,
+};
+
 use std::{
+    io,
     sync::{
         Arc, OnceLock,
         mpsc::{self, TryRecvError},
     },
+    thread::{self, JoinHandle},
     time::Duration,
 };
 
-use crate::{
-    ChatCommand, CmdReceiver, DbOpts, DefaultUser, EventTransmitter, RawClient, RawEventQueue,
-    ShutdownEmitter, WorkerConfig,
-};
+const GLOBAL_THREAD_NAME: &str = "sxc-worker-global";
+const POOL_THREAD_PREFIX: &str = "sxc-worker-";
+const MAX_PREALLOCATED_INSTANCES: usize = 64;
 
 type NewChatResponse = Result<(RawClient, RawEventQueue), InitError>;
 type NewChatResponder = tokio::sync::oneshot::Sender<NewChatResponse>;
@@ -21,12 +28,71 @@ pub fn init(config: WorkerConfig) -> &'static Worker {
     static GLOBAL_WORKER: OnceLock<Worker> = OnceLock::new();
 
     GLOBAL_WORKER.get_or_init(move || {
-        let (cmd, ctrl) = mpsc::channel();
-        let worker = Worker(cmd.clone());
+        let (worker, _detached) = spawn_worker(config, GLOBAL_THREAD_NAME.to_owned())
+            .expect("Failed to spawn the global worker thread");
 
-        WorkerThread::spawn(ctrl, config);
         worker
     })
+}
+
+/// A cloneable handle to a dedicated worker thread created by [`WorkerPool::spawn`].
+///
+/// Chat instances created with [`WorkerHandle::init`] are pinned to the thread behind the handle
+/// for their whole life. The thread keeps running for as long as any handle clone or any
+/// [`RawClient`] created through it is alive.
+#[derive(Clone)]
+pub struct WorkerHandle(Worker);
+
+impl WorkerHandle {
+    /// Open a SimpleX database and start receiving events on the thread behind this handle.
+    ///
+    /// Works like [`crate::init_with_config`] except that the instance is served by the dedicated
+    /// thread instead of the global one. Fails with [`InitError::InstanceLimit`] when the thread
+    /// already serves [`WorkerConfig::max_instances`] chats.
+    pub async fn init(
+        &self,
+        default_user: DefaultUser,
+        db_opts: DbOpts,
+    ) -> Result<(RawClient, RawEventQueue), InitError> {
+        self.0.spawn_chat(default_user, db_opts).await
+    }
+}
+
+/// An owner of dedicated worker threads.
+///
+/// Dropping the pool detaches its threads: they keep running until all their handles and clients
+/// are gone. Use [`WorkerPool::join`] to wait for that explicitly.
+#[derive(Default)]
+pub struct WorkerPool {
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl WorkerPool {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Start a new dedicated worker thread with its own `config` and return a handle to it.
+    ///
+    /// The thread is named after [`WorkerConfig::name`] or, if it's not set, `sxc-worker-{n}` where
+    /// `n` is the 1-based index of the thread in this pool.
+    pub fn spawn(&mut self, config: WorkerConfig) -> io::Result<WorkerHandle> {
+        let default_name = format!("{POOL_THREAD_PREFIX}{}", self.threads.len() + 1);
+        let (worker, thread) = spawn_worker(config, default_name)?;
+
+        self.threads.push(thread);
+        Ok(WorkerHandle(worker))
+    }
+
+    /// Block until every thread of the pool exits and return their results in spawn order.
+    ///
+    /// A thread exits only after all its [`WorkerHandle`] clones and all [`RawClient`]s created
+    /// through it are dropped, so this waits for the natural end of the threads and does not stop
+    /// them. Drop or disconnect everything that uses the threads first, otherwise this call never
+    /// returns. Wrap the call into `tokio::task::spawn_blocking` when calling from async code.
+    pub fn join(self) -> Vec<thread::Result<()>> {
+        self.threads.into_iter().map(JoinHandle::join).collect()
+    }
 }
 
 #[derive(Clone)]
@@ -48,9 +114,9 @@ impl Worker {
                 db_opts,
                 responder,
             })))
-            .expect("WorkerThread is static");
+            .map_err(|_| InitError::WorkerDied)?;
 
-        response.await.unwrap()
+        response.await.map_err(|_| InitError::WorkerDied)?
     }
 
     pub fn wake(&self) {
@@ -68,9 +134,15 @@ struct WorkerThread {
 }
 
 impl WorkerThread {
-    fn spawn(ctrl: WorkerCtrl, config: WorkerConfig) {
-        std::thread::spawn(move || {
-            let capacity = config.max_instances;
+    fn spawn(
+        ctrl: WorkerCtrl,
+        mut config: WorkerConfig,
+        default_name: String,
+    ) -> io::Result<JoinHandle<()>> {
+        let name = config.name.take().unwrap_or(default_name);
+
+        thread::Builder::new().name(name).spawn(move || {
+            let capacity = config.max_instances.min(MAX_PREALLOCATED_INSTANCES);
 
             WorkerThread {
                 ctrl,
@@ -81,7 +153,7 @@ impl WorkerThread {
                 skipped_iterations: 0,
             }
             .run();
-        });
+        })
     }
 
     fn run(mut self) {
@@ -89,8 +161,12 @@ impl WorkerThread {
 
         loop {
             if self.chats.is_empty() {
-                // Blocking wait for new chat instance request
-                let cmd = self.ctrl.recv().expect("Sender part is static");
+                // Blocking wait for new chat instance request. All senders being gone means that no
+                // handle or client can reach this thread anymore.
+                let Ok(cmd) = self.ctrl.recv() else {
+                    return;
+                };
+
                 self.handle_ctrl_cmd(cmd);
                 self.drain_ctrl();
 
@@ -168,6 +244,9 @@ impl WorkerThread {
             }
 
             WorkerCommand::Wakeup => {}
+
+            #[cfg(test)]
+            WorkerCommand::Panic => panic!("induced by a test"),
         }
     }
 
@@ -176,7 +255,7 @@ impl WorkerThread {
         let responder = params.responder;
 
         if self.chats.len() >= self.config.max_instances {
-            let _ = responder.send(Err(CallError::Failure.into()));
+            let _ = responder.send(Err(InitError::InstanceLimit));
             return;
         }
 
@@ -203,6 +282,7 @@ impl WorkerThread {
         self.chats.insert(Chat {
             chat,
             cmd_rx,
+            _panic_notice: PanicNotice(ev_tx.clone()),
             ev_tx,
             shutdown: shutdown_tx,
             error: None,
@@ -214,6 +294,24 @@ impl WorkerThread {
     }
 }
 
+fn spawn_worker(
+    config: WorkerConfig,
+    default_name: String,
+) -> io::Result<(Worker, JoinHandle<()>)> {
+    // `thread::Builder::spawn` panics on such names instead of returning an error
+    if config.name.as_ref().is_some_and(|name| name.contains('\0')) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "thread name contains a null byte",
+        ));
+    }
+
+    let (cmd, ctrl) = mpsc::channel();
+    let thread = WorkerThread::spawn(ctrl, config, default_name)?;
+
+    Ok((Worker(cmd), thread))
+}
+
 struct Chat {
     chat: SimpleXChat,
     cmd_rx: CmdReceiver,
@@ -222,6 +320,7 @@ struct Chat {
     error: Option<Arc<CallError>>,
     max_cmds_per_iter: usize,
     max_events_per_iter: usize,
+    _panic_notice: PanicNotice,
 }
 
 impl Chat {
@@ -236,7 +335,7 @@ impl Chat {
                     let _ = self.ev_tx.send(Ok(event));
                 }
                 Err(err) => {
-                    let err = Arc::new(err);
+                    let err = Arc::new(CallError::from(err));
                     self.error = Some(err.clone());
                     let _ = self.ev_tx.send(Err(err));
 
@@ -250,7 +349,7 @@ impl Chat {
                 Ok(ChatCommand::Execute(cmd, responder)) => {
                     status = Status::Executed;
                     let output = self.chat.send_cmd(cmd);
-                    let _ = responder.send(output.map_err(Arc::new));
+                    let _ = responder.send(output.map_err(|e| Arc::new(e.into())));
                 }
                 Ok(ChatCommand::Disconnect) | Err(TryRecvError::Disconnected) => {
                     return Status::Terminated;
@@ -272,7 +371,7 @@ impl Chat {
                 let _ = responder.send(Err(self
                     .error
                     .clone()
-                    .unwrap_or_else(|| Arc::new(CallError::Failure))));
+                    .unwrap_or_else(|| Arc::new(CallError::Disconnected))));
             }
         }
 
@@ -295,7 +394,7 @@ impl Chat {
                     let _ = self.ev_tx.send(Ok(event));
                 }
                 Err(e) => {
-                    let _ = self.ev_tx.send(Err(Arc::new(e)));
+                    let _ = self.ev_tx.send(Err(Arc::new(e.into())));
                     break;
                 }
             }
@@ -315,7 +414,7 @@ fn simplex_chat_init(default_user: DefaultUser, db_opts: DbOpts) -> Result<Simpl
     if db_opts.prefix.len() > MAX_DB_PREFIX_LEN
         || default_user.display_name.len() > MAX_DISPLAY_NAME_LEN
     {
-        return Err(InitError::CallError(CallError::Failure));
+        return Err(InitError::InputTooLong);
     }
 
     let mut chat = SimpleXChat::init(
@@ -332,19 +431,30 @@ fn simplex_chat_init(default_user: DefaultUser, db_opts: DbOpts) -> Result<Simpl
         let output = chat.send_cmd(format!("/create {subject} '{}'", default_user.display_name))?;
 
         if !output.contains("activeUser") {
-            let json = serde_json::from_str(&output).map_err(CallError::InvalidJson)?;
-            return Err(InitError::DbError(json));
+            let json = serde_json::from_str(&output).map_err(SysCallError::InvalidJson)?;
+            return Err(SysInitError::DbError(json).into());
         }
     }
 
     let output = chat.send_cmd("/_start".to_owned())?;
 
     if !output.contains("chatStarted") {
-        let json = serde_json::from_str(&output).map_err(CallError::InvalidJson)?;
-        return Err(InitError::DbError(json));
+        let json = serde_json::from_str(&output).map_err(SysCallError::InvalidJson)?;
+        return Err(SysInitError::DbError(json).into());
     }
 
     Ok(chat)
+}
+
+// A separate type because `Chat::close` moves fields out of `Chat`, so `Chat` cannot impl `Drop`
+struct PanicNotice(EventTransmitter);
+
+impl Drop for PanicNotice {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let _ = self.0.send(Err(Arc::new(CallError::WorkerDied)));
+        }
+    }
 }
 
 struct RoundRobin<T> {
@@ -382,6 +492,8 @@ enum WorkerCommand {
     //
     // TODO: Consider splitting into a separate ZST channel to optimize memory utilization
     Wakeup,
+    #[cfg(test)]
+    Panic,
 }
 
 struct NewChatParams {
@@ -405,5 +517,65 @@ impl Status {
 
     fn not_skipped(self) -> bool {
         !matches!(self, Self::Skipped)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WorkerCommand;
+    use crate::{CallError, DbOpts, DefaultUser, InitError, WorkerConfig, WorkerPool};
+
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn a_panicked_worker_is_reported_as_worker_died() {
+        let dir = std::path::Path::new("./test_db/unit/panic");
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+
+        let mut pool = WorkerPool::new();
+        let handle = pool.spawn(WorkerConfig::new()).unwrap();
+
+        let (client, mut events) = handle
+            .init(
+                DefaultUser::bot("Doomed"),
+                DbOpts::unencrypted(dir.join("db")),
+            )
+            .await
+            .unwrap();
+
+        assert!((handle.0).0.send(WorkerCommand::Panic).is_ok());
+
+        let error = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match events.next_event().await {
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => break e,
+                    None => panic!("The event queue closed without an error"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(matches!(*error, CallError::WorkerDied));
+        assert!(events.next_event().await.is_none());
+
+        let error = client.send("/users".to_owned()).await.unwrap_err();
+        assert!(matches!(*error, CallError::WorkerDied));
+
+        let rejected = handle
+            .init(
+                DefaultUser::bot("Late"),
+                DbOpts::unencrypted(dir.join("late")),
+            )
+            .await;
+        assert!(matches!(rejected.err(), Some(InitError::WorkerDied)));
+
+        client.disconnect().await;
+
+        let results = pool.join();
+        assert_eq!(results.len(), 1);
+        assert!(results.into_iter().all(|result| result.is_err()));
     }
 }
