@@ -2,10 +2,10 @@ use simploxide_sxcrt_sys::{InitError, MigrationConfirmation, SimpleXChat};
 
 #[test]
 fn smoke_test() {
-    let _ = std::fs::remove_dir_all("./test_db");
-    std::fs::create_dir("./test_db").unwrap();
+    let _ = std::fs::remove_dir_all("./test_db/smoke");
+    std::fs::create_dir_all("./test_db/smoke").unwrap();
     let mut chat = SimpleXChat::init(
-        "./test_db/smoke".to_owned(),
+        "./test_db/smoke/db".to_owned(),
         "smoke".to_owned(),
         MigrationConfirmation::YesUp,
     )
@@ -13,7 +13,7 @@ fn smoke_test() {
 
     assert!(matches!(
         SimpleXChat::init(
-            "./test_db/smoke".to_owned(),
+            "./test_db/smoke/db".to_owned(),
             "wrong_password".to_owned(),
             MigrationConfirmation::YesUp
         ),
