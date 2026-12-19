@@ -1,0 +1,4 @@
+import: common.project
+
+package *
+  ghc-options: -split-sections -fPIC -fexternal-dynamic-refs -optc-fPIC

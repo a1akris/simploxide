@@ -30,9 +30,16 @@ srps=$(awk '
     /^[[:space:]]*$/ { in_srp = 0 }
 ' "./simplex-chat/cabal.project")
 
+index_state=$(grep '^index-state:' "./simplex-chat/cabal.project") || {
+    echo "ERROR: no index-state in simplex-chat/cabal.project"
+    exit 1
+}
+
 out="$OUT_DIR/cabal.project"
 
 cat <<EOF > "$out"
+${index_state}
+
 source-repository-package
     type: git
     location: https://github.com/simplex-chat/simplex-chat
@@ -45,9 +52,6 @@ echo "$srps" >> "$out"
 cat <<EOF >> "$out"
 
 constraints: zip +disable-bzip2 +disable-zstd
-
-package *
-  ghc-options: -split-sections -fPIC -fexternal-dynamic-refs -optc-fPIC
 
 package simplex-chat
   flags: +client_library

@@ -301,6 +301,7 @@ fn haskell_init() {
         #[cfg(not(target_os = "windows"))]
         c"-xn",
         c"-maxN4",
+        c"-Iw10",
         c"--install-signal-handlers=no",
     ];
 

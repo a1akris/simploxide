@@ -1,131 +1,123 @@
 #!/usr/bin/env bash
-# Merges all Haskell .a files from cabal-store into libsimplex.a.
-# GHC boot libs (base, rts, ghc-prim, etc.) are NOT bundled by default — they are NOT
-# PIC-compiled and would break PIE linking. Consumers must link them dynamically from
-# their GHC installation.
+# Packs what cabal has built into out/<mode>/:
+#   libsimplex.a    simplex-chat with its dependencies, plus the GHC libraries in bundled-ghc
+#   libsqlcipher.a  the SQLCipher embedded in libsimplex.a, for crates such as rusqlite
+#   sqlite3.h
+#   linkage         the mode, then the GHC libraries to link at run time. Written last
 #
-# Pass --include-ghc-boot to also bundle GHC boot .a archives for a fully static build.
-# All downstream binaries then must be linked with -no-pie.
-#
-# Run 'make build' (or 'make autobuild') before this to populate cabal-store.
-set -e
+# Usage: bundle.sh bundled-ghc|shared-ghc    (run by the Makefile after `cabal build`)
+set -euo pipefail
 
-INCLUDE_GHC_BOOT=0
-for arg in "$@"; do
-    [[ "$arg" == "--include-ghc-boot" ]] && INCLUDE_GHC_BOOT=1
+MODE="$1"
+GHC="${GHC:-ghc}"
+GHC_PKG="${GHC_PKG:-ghc-pkg}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+STORE_DIR="$HERE/cabal-store"
+OUT="$HERE/out/$MODE"
+
+fail() {
+    echo "ERROR: $*" >&2
+    exit 1
+}
+
+GHC_VERSION="$("$GHC" --numeric-version)"
+
+mkdir -p "$OUT"
+rm -f "$OUT/linkage" "$OUT/libsimplex.a" "$OUT/libsqlcipher.a"
+
+# The store keeps packages of earlier builds, so start from the exact unit cabal has planned
+plan="$HERE/dist-newstyle/$MODE/cache/plan.json"
+root="$(grep -o '"id":"simplex-chat-[0-9][^"]*"' "$plan" | cut -d'"' -f4 | sort -u || true)"
+[[ -n "$root" && "$root" != *$'\n'* ]] || fail "expected one simplex-chat unit in $plan, found: '$root'"
+
+package_dbs=()
+for db in "$STORE_DIR/ghc-$GHC_VERSION"*/package.db; do
+    package_dbs+=("--package-db=$db")
 done
 
-OS="$(uname -s)"
-GHC_VER=$(ghc --numeric-version)
-STORE_DIR="$(pwd)/cabal-store"
-OUT="$(pwd)/libsimplex.a"
+closure="$("$GHC_PKG" dump --global --expand-pkgroot --no-user-package-db \
+    --global-package-db="$("$GHC" --print-global-package-db)" "${package_dbs[@]}" |
+    awk -v root="$root" -f "$HERE/closure.awk")"
 
-echo "GHC $GHC_VER"
-echo "Store: $STORE_DIR"
+archives=()
+shared=()
+sqlcipher_dir=""
+sqlcipher_lib=""
 
-[ -d "$STORE_DIR" ] || { echo "ERROR: cabal store not found — run 'make build' first"; exit 1; }
+while IFS=$'\t' read -r package dir lib; do
+    if [[ "$dir" == */cabal-store/* ]]; then
+        # The store may have been built under another path, e.g. inside a container
+        dir="$STORE_DIR/${dir#*/cabal-store/}"
+        archives+=("$dir/lib$lib.a")
+    else
+        # Only the threaded runtime is supported
+        if [[ "$lib" == HSrts-* ]]; then lib="${lib}_thr"; fi
 
-# Only cabal-store packages (no GHC boot .a files — those lack -fPIC)
-mapfile -d '' ARCHIVES < <(
-    find "$STORE_DIR/ghc-$GHC_VER" \
-        -name "libHS*.a" ! -name "*_p.a" ! -name "*_debug*.a" \
-        -print0 2>/dev/null
-)
-
-echo "Found ${#ARCHIVES[@]} cabal-store archives to merge"
-
-if [[ $INCLUDE_GHC_BOOT -eq 1 ]]; then
-    # Locate GHC boot .a files — mirrors the needed_ghc_lib() filter in build.rs/collect-ghc-libs.sh
-    # but selects static archives instead of shared libraries.
-    LIBDIR=$(ghc --print-libdir)
-    GHC_PLATFORM_DIR=$(find "$LIBDIR" -maxdepth 1 -type d -name '*-ghc-*' | head -1)
-
-    if [[ -z "$GHC_PLATFORM_DIR" ]]; then
-        echo "ERROR: GHC platform dir (<arch>-<os>-ghc-*) not found under $LIBDIR" >&2
-        exit 1
+        if [[ "$MODE" == bundled-ghc ]]; then
+            archives+=("$dir/lib$lib.a")
+        else
+            shared+=("$lib-ghc$GHC_VERSION")
+        fi
     fi
 
-    echo "Including GHC boot libs from: $GHC_PLATFORM_DIR"
+    if [[ "$package" == direct-sqlcipher ]]; then
+        sqlcipher_dir="$dir"
+        sqlcipher_lib="$lib"
+    fi
+done <<<"$closure"
 
-    needed_ghc_boot_archive() {
-        local filename="$1"
-        [[ "$filename" == lib*.a ]] || return 1
-        local stem="${filename#lib}"
-        stem="${stem%.a}"
+[[ -n "$sqlcipher_dir" ]] || fail "direct-sqlcipher is not a dependency of $root"
+for archive in "${archives[@]}"; do
+    [[ -f "$archive" ]] || fail "missing $archive"
+done
 
-        # RTS: only the threaded non-debug variant
-        if [[ "$stem" == HSrts-* ]]; then
-            [[ "$stem" == *_thr* ]] && [[ "$stem" != *debug* ]] && return 0
-            return 1
-        fi
+echo "Merging ${#archives[@]} archives into $OUT/libsimplex.a"
 
-        local needed=(
-            "HSarray-" "HSbase-" "HSbinary-" "HSbytestring-"
-            "HScontainers-" "HSdeepseq-" "HSdirectory-" "HSexceptions-"
-            "HSfilepath-" "HSghc-bignum-" "HSghc-boot-th-" "HSghc-prim-"
-            "HSinteger-gmp-" "HSmtl-" "HSparsec-" "HSpretty-"
-            "HSprocess-" "HSstm-" "HStemplate-haskell-" "HStext-"
-            "HStime-" "HStransformers-" "HSunix-"
-        )
-        for prefix in "${needed[@]}"; do
-            [[ "$stem" == "$prefix"* ]] && return 0
-        done
-        return 1
-    }
-
-    mapfile -d '' ALL_GHC_ARCHIVES < <(
-        find "$GHC_PLATFORM_DIR" \
-            -maxdepth 2 \
-            -name "libHS*.a" ! -name "*_p.a" ! -name "*debug*.a" \
-            -print0 2>/dev/null
+# GNU ar merges archives with an MRI script without extracting objects, which matters for the GHC
+# RTS whose objects have unusual extensions. macOS ar lacks MRI support, so use libtool there.
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    libtool -static -o "$OUT/libsimplex.a" "${archives[@]}"
+    strip -S "$OUT/libsimplex.a"
+else
+    (
+        cd "$OUT"
+        {
+            echo "CREATE libsimplex.a"
+            printf 'ADDLIB %s\n' "${archives[@]}"
+            echo "SAVE"
+            echo "END"
+        } | ar -M
     )
+    strip --strip-unneeded "$OUT/libsimplex.a"
+fi
 
-    GHC_BOOT_ARCHIVES=()
-    for path in "${ALL_GHC_ARCHIVES[@]}"; do
-        if needed_ghc_boot_archive "$(basename "$path")"; then
-            GHC_BOOT_ARCHIVES+=("$path")
-        fi
+# Take SQLCipher from the package cabal compiled, so both libraries hold the same code
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+(cd "$tmp" && ar x "$sqlcipher_dir/lib$sqlcipher_lib.a" sqlite3.o)
+ar rcs "$OUT/libsqlcipher.a" "$tmp/sqlite3.o"
+cp "$sqlcipher_dir/include/sqlite3.h" "$OUT/sqlite3.h"
+
+require_symbols() {
+    local library="$1" symbols symbol
+    shift
+    # macOS prefixes C symbols with an underscore
+    symbols="$(nm "$library" 2>/dev/null | grep -E ' T _?(chat_|sqlite3_)' || true)"
+    for symbol; do
+        grep -qE " T _?$symbol\$" <<<"$symbols" || fail "$symbol is not defined in $library"
     done
+}
 
-    echo "Found ${#GHC_BOOT_ARCHIVES[@]} GHC boot archives to bundle"
-fi
+require_symbols "$OUT/libsqlcipher.a" sqlite3_open sqlite3_key
+require_symbols "$OUT/libsimplex.a" sqlite3_open chat_migrate_init chat_migrate_init_queue \
+    chat_send_cmd chat_recv_msg_wait chat_close_store
 
-# Merge all archives into libsimplex.a.
-# GNU ar supports MRI scripts (-M) which merge archives without extracting objects — important
-# for the GHC RTS whose objects use non-standard extensions like .thr_o.
-# macOS ar (BSD/LLVM) lacks MRI support; use libtool -static instead, which also operates at
-# the archive level without extraction.
-echo "Packing $OUT ..."
-rm -f "$OUT"
+{
+    echo "$MODE"
+    if [[ ${#shared[@]} -gt 0 ]]; then printf '%s\n' "${shared[@]}"; fi
+} >"$OUT/linkage"
 
-if [[ "$OS" == "Darwin" ]]; then
-    ALL_ARCHIVES=("${ARCHIVES[@]}")
-    [[ $INCLUDE_GHC_BOOT -eq 1 ]] && ALL_ARCHIVES+=("${GHC_BOOT_ARCHIVES[@]}")
-    libtool -static -o "$OUT" "${ALL_ARCHIVES[@]}"
-    strip -S "$OUT"
-else
-    MRI=$(mktemp)
-    trap 'rm -f "$MRI"' EXIT
-    {
-        echo "CREATE $OUT"
-        printf 'ADDLIB %s\n' "${ARCHIVES[@]}"
-        if [[ $INCLUDE_GHC_BOOT -eq 1 ]]; then
-            printf 'ADDLIB %s\n' "${GHC_BOOT_ARCHIVES[@]}"
-        fi
-        echo "SAVE"
-        echo "END"
-    } > "$MRI"
-    ar -M < "$MRI"
-    strip --strip-unneeded "$OUT"
-fi
-
-echo ""
-echo "Done: $OUT ($(du -sh "$OUT" | cut -f1))"
-echo ""
-
-if [[ $INCLUDE_GHC_BOOT -eq 1 ]]; then
-    echo "GHC boot libs bundled in $OUT."
-    echo "All downstream binaries must be linked with -no-pie."
-else
-    echo "GHC boot libs must be linked dynamically from: $(ghc --print-libdir)"
+echo "Done: $OUT ($(du -sh "$OUT/libsimplex.a" | cut -f1))"
+if [[ "$MODE" == bundled-ghc ]]; then
+    echo "All binaries linking it must be built with -no-pie."
 fi

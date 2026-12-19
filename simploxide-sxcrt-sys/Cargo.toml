@@ -7,11 +7,11 @@ license = "AGPL-3.0"
 exclude = [
     "sxcrt",
     "test_db",
+    "simplex-static/cabal-home",
     "simplex-static/cabal-store",
     "simplex-static/dist-newstyle",
-    "simplex-static/libsimplex.a",
-    "simplex-static/cabal.project.local",
-    "simplex-static/.sqlcipher_linkage",
+    "simplex-static/out",
+    "simplex-static/*.project.local",
 ]
 links = "simplex"
 description = "SimpleX-Chat FFI bindings"

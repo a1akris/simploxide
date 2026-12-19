@@ -1,0 +1,8 @@
+-- Settings that the generated cabal.project does not have. Both build modes import this file.
+import: cabal.project
+
+package simplexmq
+  flags: +client_library
+
+package zstd
+  ghc-options: -optc-fvisibility=hidden -optc-DZSTDLIB_VISIBILITY= -optc-DZDICTLIB_VISIBILITY= -optc-DZSTDERRORLIB_VISIBILITY=

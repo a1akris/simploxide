@@ -9,11 +9,13 @@ requires managing shared libraries, link args, and Haskell runtime. Only switch
 to FFI before releasing to production if extra security and perfomance are
 important for your project.
 
-This crate can be used in 3 ways:
+This crate links SimpleX in one of 3 ways, chosen by environment variables:
 
-1. `SXCRT`(recommended) : link to dynamic libraries distributed by SimpleX team.
-1. `SIMPLEX_STATIC_AUTOBUILD`: `build.rs` automatically builds and links all Haskell deps statically(~20-30 minutes)
-1. `SIMPLEX_STATIC_DIR`(**mandatory** when project needs to link with `libsqlite` or `libsqlcipher`): build and manage SimpleX libs manually
+| Set | Result |
+|---|---|
+| `SXCRT` (recommended) | Links the shared libraries distributed by the SimpleX team |
+| `SIMPLEX_STATIC_DIR` (**mandatory** when your project also links SQLite or SQLCipher) | Links a library you built with the `simplex-static` Makefile |
+| neither | `build.rs` builds SimpleX from source and links it statically |
 
 ---
 
@@ -84,149 +86,118 @@ RUSTFLAGS="-C link-arg=-Wl,-rpath,\$ORIGIN/sxcrt" cargo build --release
 Ship the resulting binary alongside the `sxcrt/` directory containing the `.so`
 bundle.
 
+#### Windows
+
+`SXCRT` must contain `libsimplex.dll` and its dependencies, and the DLLs must be
+next to your executable or in `PATH` at run time. Only the GNU toolchain
+(`x86_64-pc-windows-gnu`) can link against a DLL directly. Windows support is
+untested.
+
 ---
 
-## SIMPLEX_STATIC_AUTOBUILD
+## Automatic build
 
-Use this when you want a single self-contained binary with no Haskell shared
-library dependencies. The only downside of this approach is it requires your
-executable to be `-no-pie`. The build script automatically pulls and builds
-`libsimplex.a` with GHC boot libraries bundled in(takes ~20-30 minutes on the
-first build), and links everything statically. The result is cached and
-subsequent cargo builds are instant until cargo clean.
+With neither `SXCRT` nor `SIMPLEX_STATIC_DIR` set, `build.rs` builds SimpleX
+from source with the GHC libraries bundled in. The first build takes 20-30
+minutes, and it happens again for every cargo profile and after `cargo clean`.
+Use `SIMPLEX_STATIC_DIR` to build once and reuse the result.
+
+Linux and macOS only.
 
 #### Prerequisites
 
-- **Git**
-- **Curl**
-- **pkg-config**
-- **gcc**
-- **GHC toolchain** via [GHCup](https://www.haskell.org/ghcup/):
-- **libclang**
-- **libffi**
-- **libgmp**
-- **libssl**
-- **zlib**
+- **Git**, **Curl**, **make**, **pkg-config**, **gcc**
+- **GHC 9.6.7** and **cabal 3.10** or newer via [GHCup](https://www.haskell.org/ghcup/)
+- **libclang**, **libffi**, **libgmp**, **libssl**, **zlib**
 
 ```bash
 ghcup install ghc 9.6.7
-ghcup install cabal 3.10
+ghcup install cabal
 ghcup set ghc 9.6.7
-ghcup set cabal 3.10
 ```
 
-#### Building
+#### Linking
 
-GHC boot archives lack `-fPIC` and are incompatible with position-independent
-executables which Rust tries to build by default. Passing
-`link-arg=-Wl,-no-pie` via `RUSTFLAGS` may be required to build no-pie binary
-compatible with GHC libs successfully.
-
-Create `.cargo/config.toml`:
+The bundled GHC libraries are not position independent on x86_64 Linux, while
+Rust builds position independent executables by default. A build script cannot
+change this for your binaries, so add to `.cargo/config.toml`:
 
 ```toml
-[env]
-SIMPLEX_STATIC_AUTOBUILD = { value = "1" }
-
 [build]
-# Linux
 rustflags = ["-C", "link-arg=-Wl,-no-pie"]
 ```
 
-With this config the build must succeed on Linux
+A `-no-pie` binary has weaker security (no ASLR).
 
-### Distributing
+#### Distributing
 
-This configuration creates a standalone binary that should be compatible with
-most Linux distros on the target arch.
+The binary needs no Haskell libraries, but it still loads the system `libssl`,
+`libcrypto`, `libz`, `libffi` and `libgmp`.
 
 ---
 
 ## SIMPLEX_STATIC_DIR: **MUST USE** when your project also links **SQLite** or **SQLCipher**
 
-Use this path only if your project links `libsqlcipher` or `libsqlite` directly.
 The SimpleX-Chat shared library bundles SQLCipher statically. If two separate
-copies of SQLCipher end up in the same process(one from the bundle and one
-from your project) they manage the same global state independently, causing
+copies of SQLCipher end up in the same process (one from the bundle and one from
+your project) they manage the same global state independently, causing
 segfaults and heisenbugs that are very hard to diagnose.
 
-`SIMPLEX_STATIC_DIR` allows to build `libsimplex.a` and `libsqlcipher.a` together, where
-`libsqlcipher.a` is the exact SQLCipher version embedded in `libsimplex.a`. By
-linking your project against this `libsqlcipher.a`, both codepaths share one
-SQLCipher instance at link time. Note that if any other code in the process
-loads SQLCipher dynamically, the conflict can still occur.
-
-#### Prerequisites
-
-_Same deps as for the SIMPLEX_STATIC_AUTOBUILD_
-
-- `simplex-static` directory must be copied from this repo and stored somewhere
-  on the system. The recommended approach is to git clone `simploxide` and
-  create a symlink to simplex-static somewhere(e.g. `ln -s
-  /path/to/simploxide/simploxide-sxcrt-sys/simplex-static
-  /opt/simplex-static`). This way you can easilly update the simplex-static
-  libraries later by git pulling changes and rerunning make.
+This path builds `libsimplex.a` together with `libsqlcipher.a`, which is the
+SQLCipher embedded in `libsimplex.a`. By linking your project against it, both
+codepaths share one SQLCipher instance at link time. Note that if any other code
+in the process loads SQLCipher dynamically, the conflict can still occur.
 
 #### Build
 
-Copy the `simplex-static/` directory from this repository somewhere permanent on
-your system and build it there:
+The prerequisites are the same as for the automatic build.
+
+Copy the `simplex-static/` directory somewhere permanent, or symlink it from a
+clone of `simploxide` to update it with `git pull`:
 
 ```sh
-cp -r /path/to/simploxide-sxcrt-sys/simplex-static /opt/simplex-static
+ln -s /path/to/simploxide/simploxide-sxcrt-sys/simplex-static /opt/simplex-static
 cd /opt/simplex-static
-make build # requires linking GHC libs dynamically
+make bundled-ghc   # GHC libraries inside libsimplex.a, requires -no-pie
 # or
-make autobuild # links everything statically but requires -no-pie
+make shared-ghc    # GHC libraries linked at run time
 ```
 
-Then export the env vars for your Rust project:
+Everything cabal downloads or compiles stays in this directory, so it can be
+mounted into a container and reused between builds. `make clean` removes the
+results, `make distclean` also removes the compiled packages.
+
+Then export the env vars for your Rust project, with `bundled-ghc` or
+`shared-ghc` in place of `<mode>`:
 
 ```sh
-export SIMPLEX_STATIC_BUNDLED=1 # only if you run `make autobuild`
-export SIMPLEX_STATIC_DIR=/opt/simplex-static
-export SQLCIPHER_LIB_DIR=/opt/simplex-static
-export SQLCIPHER_INCLUDE_DIR=/opt/simplex-static
+export SIMPLEX_STATIC_DIR=/opt/simplex-static/out/<mode>
+export SQLCIPHER_LIB_DIR=/opt/simplex-static/out/<mode>
+export SQLCIPHER_INCLUDE_DIR=/opt/simplex-static/out/<mode>
 export SQLCIPHER_STATIC=1
 ```
 
-`SIMPLEX_STATIC_DIR` and `SIMPLEX_STATIC_BUNDLED` are read by this crate's
-build script. `SQLCIPHER_LIB_DIR`, `SQLCIPHER_INCLUDE_DIR`, and
-`SQLCIPHER_STATIC` are read by rusqlite (with `features = ["sqlcipher",
-"buildtime_bindgen"]`) so it links the same `libsqlcipher.a`.
+`SIMPLEX_STATIC_DIR` is read by this crate's build script. `SQLCIPHER_LIB_DIR`,
+`SQLCIPHER_INCLUDE_DIR`, and `SQLCIPHER_STATIC` are read by rusqlite (with
+`features = ["sqlcipher", "buildtime_bindgen"]`) so it links the same
+`libsqlcipher.a`.
 
-#### GHC boot libraries
+#### bundled-ghc
 
-GHC boot libraries can be linked statically or dynamically based on how you run
-the make script.
+Link your binaries with `-no-pie`, as described for the automatic build.
 
-- If you use `make build` the `build.rs` automatically links GHC dynamic
-  libraries from the ghc install dir for dev builds(this can be overriden with
-  `GHC_LIBS` env variable that allows to manually set up the path to GHC
-  runtime libs). For distribution use `collect-ghc-libs.sh` helper script
-  available at `simplex-static` dir to collect all required libraries into a
-  directory and set `-rpath` to this directory for production builds:
+#### shared-ghc
 
-  ```bash
-  /opt/simplex-static/collect-ghc-libs.sh /path/to/your/project/sxcrt
-  RUSTFLAGS="-C link-arg=-Wl,-rpath,\$ORIGIN/sxcrt" cargo build --release
-  ```
-  Ship the resulting binary alongside the `sxcrt/` directory containing the `.so`
-  bundle.
+`build.rs` links the GHC shared libraries from the local GHC installation, which
+is enough for development (`GHC_LIBS` overrides their directory). For
+distribution, collect them next to your binary and set an `-rpath` to them:
 
-- If you use `make autobuild` then GHC libs will be linked statically. Set
-  `SIMPLEX_STATIC_BUNDLED=1` env variable so that the build script won't try to
-  search and link GHC dynamic libraries and configure the project as described
-  in `SIMPLEX_STATIC_AUTOBUILD`:
+```bash
+/opt/simplex-static/collect-ghc-libs.sh /path/to/your/project/sxcrt
+RUSTFLAGS="-C link-arg=-Wl,-rpath,\$ORIGIN/sxcrt" cargo build --release
+```
 
-  ```toml
-  [build]
-  # Linux
-  rustflags = ["-C", "link-arg=-Wl,-no-pie"]
-  ```
-
-  The config is universal for dev and production builds but `-no-pie` binary
-  implies weaker binary security(no ASLR).
+Ship the resulting binary alongside the `sxcrt/` directory.
 
 ---
 
