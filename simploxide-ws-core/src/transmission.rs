@@ -2,7 +2,7 @@
 //!
 use std::sync::Arc;
 
-use crate::{Error, RequestId, Result, WsOut};
+use crate::{Error, RequestId, Result, ShutdownGuard, WsOut};
 use futures::{SinkExt as _, StreamExt as _};
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
@@ -12,18 +12,20 @@ use tokio_tungstenite::tungstenite::{self, Message};
 type InternalRequest = (RequestId, String);
 type RequestSender = mpsc::UnboundedSender<InternalRequest>;
 type RequestReceiver = mpsc::UnboundedReceiver<InternalRequest>;
-type InterruptSignal = oneshot::Receiver<Option<Error>>;
+type InterruptSignal = oneshot::Receiver<Error>;
 
-pub type Interrupter = oneshot::Sender<Option<Error>>;
+pub type Interrupter = oneshot::Sender<Error>;
 
-pub fn init(ws_out: WsOut, interrupt: InterruptSignal) -> Transmitter {
+pub fn init(ws_out: WsOut, interrupt: InterruptSignal, shutdown: ShutdownGuard) -> Transmitter {
     let (sender, receiver) = mpsc::unbounded_channel::<InternalRequest>();
-    tokio::spawn(transmission_task(ws_out, receiver, interrupt));
+    tokio::spawn(async move {
+        transmission_task(ws_out, receiver, interrupt).await;
+        drop(shutdown);
+    });
 
     Transmitter { sender }
 }
 
-#[derive(Clone)]
 pub struct Transmitter {
     sender: RequestSender,
 }
@@ -47,8 +49,8 @@ async fn transmission_task(
     tokio::select! {
         result = try_send_all(&mut ws_out, &mut request_stream) => {
             match result {
-                // We get into this branch only when all clients are dropped and nobody called a
-                // `disconnect` explicitly.
+                // The graceful shutdown path: the router dropped the `Transmitter` and everything
+                // that was queued before that got sent.
                 Ok(_) => {
                     log::debug!("All requests were sent successfully");
                 }
@@ -59,21 +61,11 @@ async fn transmission_task(
                 }
             }
         }
-        e = interrupt => {
-            if let Ok(Some(err)) = e {
-                // This error can only be received from the dispatcher due to a ws_out failure so
-                // the web socket is dead at this point. Dropping buffered requests.
-                error_handler(&mut request_stream, &err).await;
-            } else {
-                // The graceful shutdown branch. Closing the stream to prevent new requests from
-                // being buffered and trying to send everything that was buffered before the
-                // disconnect call.
-                request_stream.close();
-                if let Err(err) = try_send_all(&mut ws_out, &mut request_stream).await {
-                    // Dropping buffered requests in case of failure
-                    error_handler(&mut request_stream, &err).await;
-                }
-            }
+        // A dropped interrupter only disables this branch. It must not cancel `try_send_all`
+        // which holds a request outside of the channel while the socket is not ready.
+        Ok(err) = interrupt => {
+            // The web socket is dead at this point. Dropping buffered requests.
+            error_handler(&mut request_stream, &err).await;
         }
     }
 
@@ -82,9 +74,9 @@ async fn transmission_task(
 
 /// This redirects the entire stream of requests to the web socket.
 ///
-/// Requests are flushed only when `requests.recv().poll()` returns `Poll::Pending` or when the
-/// internal websocket buffer(which is 64MB by default) is full so, effectively, requests are
-/// buffered and being transmitted in batches if there is a huge supply of them.
+/// Requests are flushed when `requests.recv().poll()` returns `Poll::Pending`, and writing to the
+/// socket starts anyway once the internal websocket buffer exceeds 128 KiB, so, effectively,
+/// requests are being transmitted in batches if there is a huge supply of them.
 async fn try_send_all(
     ws_out: &mut WsOut,
     requests: &mut UnboundedReceiverStream<InternalRequest>,
@@ -109,7 +101,7 @@ fn into_message(id: RequestId, req: String) -> Message {
     Message::text(serde_json::to_string(&Request::new(id, req)).unwrap())
 }
 
-/// A little helper for JSON serialialization
+/// A little helper for JSON serialization
 #[derive(Serialize)]
 struct Request {
     #[serde(rename = "corrId")]

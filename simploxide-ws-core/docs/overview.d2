@@ -15,11 +15,11 @@ grid-rows: 3
 grid-columns: 3
 grid-gap: 250
 
-WS_Out.shape: queue
-Client -> WS_Out: Request
+pad11.class: invisible
+Client
 pad13.class: invisible
 
-pad21.class: invisible
+WS_Out.shape: queue
 Router.shape: hexagon
 pad23.class: invisible
 
@@ -35,7 +35,9 @@ Router -> Client: {
 }
 
 Client -> Router: {
-  target-arrowhead.label: corrId
+  target-arrowhead.label: corrId + Request
 }
+
+Router -> WS_Out: Request
 
 Dispatcher -> Router: corrId + Response

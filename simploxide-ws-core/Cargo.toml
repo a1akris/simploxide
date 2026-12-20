@@ -32,3 +32,6 @@ simploxide-core = { version = "0.9.0", path = "../simploxide-core" }
 tokio-stream = "0.1"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
 tokio-util = "0.7"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "sync", "io-util"] }

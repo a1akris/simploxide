@@ -15,10 +15,9 @@ Client
 WS_Out
 
 optional: {
-  Client.c -> Router: corrId
-  Client.c -> WS_Out: Request
-  WS_Out -> Client.c: ERROR
-  Client.c -> Client.c: Drop buffered requests
+  Client.c -> Router: corrId + Request
+  Router -> WS_Out: Request
+  WS_Out -> WS_Out: ERROR:\nDrop queued requests
 }
 
 WS_In -> Dispatcher.a: ERROR
@@ -34,11 +33,11 @@ loop2: "loop: [for remaining futures]" {
 }
 
 optional2: "optional(if not already dropped)" {
-  Router.a -> Client.c: Interrupt
-  Client.c -> Client.c: Drop buffered requests
+  Router.a -> WS_Out: Interrupt
+  WS_Out -> WS_Out: Drop queued requests
 }
 
 optional3: optional(further requests) {
-  Client.c -> Router.a: corrId
+  Client.c -> Router.a: corrId + Request
   Router.a -> Client.c: Err(AlreadyClosed)
 }

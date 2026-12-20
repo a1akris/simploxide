@@ -2,11 +2,11 @@
 
 use std::{sync::Arc, task::Poll};
 
-use crate::{WsIn, router::ResponseRouter};
+use crate::{ShutdownGuard, WsIn, router::ResponseRouter};
 use futures::{Stream, StreamExt};
 use serde::Deserialize;
 use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_util::sync::CancellationToken;
 
 use super::{Event, RequestId, Result};
@@ -14,9 +14,17 @@ use super::{Event, RequestId, Result};
 type EventSender = mpsc::UnboundedSender<Result<Event>>;
 pub type EventReceiver = mpsc::UnboundedReceiver<Result<Event>>;
 
-pub fn init(ws_in: WsIn, router: ResponseRouter, token: CancellationToken) -> EventQueue {
+pub fn init(
+    ws_in: WsIn,
+    router: ResponseRouter,
+    token: CancellationToken,
+    shutdown: ShutdownGuard,
+) -> EventQueue {
     let (events_tx, receiver) = mpsc::unbounded_channel::<Result<Event>>();
-    tokio::spawn(event_dispatcher_task(ws_in, events_tx, router, token));
+    tokio::spawn(async move {
+        event_dispatcher_task(ws_in, events_tx, router, token).await;
+        drop(shutdown);
+    });
 
     EventQueue { receiver }
 }
@@ -30,7 +38,7 @@ pub struct EventQueue {
 impl EventQueue {
     /// Can return a SimpleX event or a [`tokio_tungstenite::tungstenite::Error`] if a connection is dropped due to a
     /// web socket failure. SimpleX events can themselves represent SimpleX errors but recognizing
-    /// and handling them them is a task of the upstream code.
+    /// and handling them is a task of the upstream code.
     pub async fn next_event(&mut self) -> Option<Result<Event>> {
         self.receiver.recv().await
     }
@@ -43,17 +51,15 @@ impl EventQueue {
 
 async fn event_dispatcher_task(
     mut ws_in: WsIn,
-    mut event_queue: EventSender,
+    event_queue: EventSender,
     router: ResponseRouter,
     token: CancellationToken,
 ) {
     loop {
         tokio::select! {
-            // Biased so the cancellation token is always checked before the next frame. Without
-            // this, a frame arriving in the same poll cycle as the cancellation, could be
-            // processed via `process_raw_event` after the routing task has already exited and
-            // dropped its response receiver(race condition between tasks running on different
-            // threads), causing `ResponseRouter::deliver` to panic.
+            // Biased so the cancellation token is always checked before the next frame, which
+            // leaves the remaining frames to the draining branch. A frame can still be handled
+            // after the routing task has exited if the token gets cancelled right after the check.
             biased;
 
             _ = token.cancelled() => {
@@ -65,7 +71,7 @@ async fn event_dispatcher_task(
                 while let Some(ev) = ws_in.next().await {
                     match ev {
                         Ok(msg) => {
-                            process_raw_event(None, &mut event_queue, msg);
+                            process_raw_event(&router, &event_queue, msg);
                         }
                         Err(e) => {
                             let _ = event_queue.send(Err(Arc::new(e)));
@@ -78,20 +84,21 @@ async fn event_dispatcher_task(
             }
 
             ev = ws_in.next() => {
-                match ev {
+                let error = match ev {
                     Some(Ok(msg)) => {
-                        process_raw_event(Some(&router), &mut event_queue, msg);
+                        process_raw_event(&router, &event_queue, msg);
+                        continue;
                     }
-                    Some(Err(e)) => {
-                        let e = Arc::new(e);
-                        let _ = event_queue.send(Err(Arc::clone(&e)));
-                        router.shutdown(e);
+                    Some(Err(e)) => e,
+                    // A clean close ends the stream without yielding an error
+                    None => tungstenite::Error::ConnectionClosed,
+                };
 
-                        break;
-                    }
-                    None => unreachable!("Must receive an error before connection drops")
+                let error = Arc::new(error);
+                let _ = event_queue.send(Err(Arc::clone(&error)));
+                router.shutdown(error);
 
-                }
+                break;
             }
         }
     }
@@ -101,15 +108,15 @@ async fn event_dispatcher_task(
 
 /// Parse the top level JSON and either route event to the `event_queue` or deliver a response by
 /// `corrId` via the `router`.
-///
-/// TODO: `Option<&Router>` was added to reuse code in a branch that handles the interruption
-/// event. In this case all buffered events can only be sent to the `event_queue`. This could be
-/// refactored to look less hacky.
-fn process_raw_event(router: Option<&ResponseRouter>, event_queue: &mut EventSender, msg: Message) {
+fn process_raw_event(router: &ResponseRouter, event_queue: &EventSender, msg: Message) {
     let event = match msg {
         Message::Text(utf8bytes) => utf8bytes.to_string(),
+        Message::Close(frame) => {
+            log::debug!("Received a close frame: {frame:?}");
+            return;
+        }
         unexpected => {
-            log::warn!("Ignoring event in unexpecetd format: {unexpected:#?}");
+            log::warn!("Ignoring event in unexpected format: {unexpected:#?}");
             return;
         }
     };
@@ -117,7 +124,7 @@ fn process_raw_event(router: Option<&ResponseRouter>, event_queue: &mut EventSen
     let header: EventHeader = match serde_json::from_str(&event) {
         Ok(header) => header,
         Err(e) => {
-            log::error!("Got invalid JSON form the server\n{event:?}\n{e}");
+            log::error!("Got invalid JSON from the server\n{event:?}\n{e}");
             return;
         }
     };
@@ -131,12 +138,7 @@ fn process_raw_event(router: Option<&ResponseRouter>, event_queue: &mut EventSen
             }
         };
 
-        match router {
-            Some(router) => router.deliver(id, event),
-            None => {
-                log::warn!("Dropping response because router task already finished\n{event}");
-            }
-        }
+        router.deliver(id, event);
     } else {
         let _ = event_queue.send(Ok(event));
     }

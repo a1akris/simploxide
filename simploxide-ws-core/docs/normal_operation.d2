@@ -16,8 +16,9 @@ WS_Out
 
 parallel: {
   A: {
-    Client -> Router: corrId
-    Client -> WS_Out: Request
+    Client -> Router: corrId + Request
+    Router -> Router: Book corrId
+    Router -> WS_Out: Request
   }
   B: {
     WS_In -> Dispatcher: Raw event

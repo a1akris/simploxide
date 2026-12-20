@@ -1,15 +1,23 @@
 pub use simploxide_core::SimplexVersion;
 
 use tokio::{
-    io::AsyncReadExt as _,
-    process::{Child, Command},
+    io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader},
+    process::{Child, ChildStderr, Command},
+    task::JoinHandle,
 };
 
-use std::{ffi::OsString, io, process::Stdio};
+use std::{ffi::OsString, io, process::Stdio, time::Duration};
+
+/// Limits the wait for the rest of stderr after the CLI exits, because a process started by the CLI
+/// (e.g. by a wrapper script) may keep the pipe open
+const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// An instance representing the running SimpleX CLI. Ensure to call [`SimplexCli::kill`] manually
-/// to avoid zombie/hang processes on Linux. The Drop impl tries its best to reap the process if it
-/// wasn't killed by the user but it is not guarnteed to succeed.
+/// to avoid zombie/hang processes on Linux. Dropping the instance kills the process but doesn't wait
+/// for it to exit, so reaping it is only best-effort.
+///
+/// Everything a spawned CLI writes to stderr is forwarded to [`log`] as warnings with the
+/// `simplex_chat` target.
 ///
 /// # Security
 ///
@@ -18,6 +26,7 @@ use std::{ffi::OsString, io, process::Stdio};
 ///   [SimplexCliBuilder::db_key] doesn't provide any meaningful security on untrusted machines
 pub struct SimplexCli {
     handle: Option<Child>,
+    stderr_logger: Option<JoinHandle<()>>,
     port: u16,
     version: Option<SimplexVersion>,
 }
@@ -32,6 +41,7 @@ impl SimplexCli {
         Self {
             port,
             handle: None,
+            stderr_logger: None,
             version: None,
         }
     }
@@ -65,21 +75,12 @@ impl SimplexCli {
             handle.kill().await?;
         }
 
-        Ok(())
-    }
-}
-
-impl Drop for SimplexCli {
-    fn drop(&mut self) {
-        if let Some(ref mut handle) = self.handle {
-            // Reap the process if it has already exited to avoid a zombie.
-            // If it is still running, send SIGKILL and attempt an immediate reap
-            // on the happy path where the process exits quickly after the signal.
-            if handle.try_wait().ok().flatten().is_none() {
-                let _ = handle.start_kill();
-                let _ = handle.try_wait();
-            }
+        if let Some(logger) = self.stderr_logger.take() {
+            // Lets the last messages get logged
+            let _ = tokio::time::timeout(STDERR_DRAIN_TIMEOUT, logger).await;
         }
+
+        Ok(())
     }
 }
 
@@ -106,7 +107,7 @@ pub struct SimplexCliBuilder {
 }
 
 impl SimplexCliBuilder {
-    /// Sets the path to the SimpleX database directory (defaults to `"."`).
+    /// Sets the path prefix of the SimpleX database files (defaults to `"bot"`).
     pub fn db_prefix(mut self, path: impl Into<String>) -> Self {
         self.db_path = path.into();
         self
@@ -181,7 +182,9 @@ impl SimplexCliBuilder {
         let mut cmd = Command::new(sxc_cmd);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            // Also covers the case when the `spawn` future gets cancelled
+            .kill_on_drop(true);
 
         // `simploxide` users may install Ctrl-C handlers to handle graceful shutdown. However,
         // Ctrl-C still kills all child processes on Linux by default dropping the web socket
@@ -207,12 +210,12 @@ impl SimplexCliBuilder {
         let mut handle = cmd.spawn()?;
         let mut stderr = handle.stderr.take().expect("stderr is piped");
 
-        if let Ok(ret) =
-            tokio::time::timeout(std::time::Duration::from_secs(2), handle.wait()).await
-        {
+        if let Ok(ret) = tokio::time::timeout(Duration::from_secs(2), handle.wait()).await {
             let exit = ret?;
-            let mut errors = String::with_capacity(4096);
-            let _ = stderr.read_to_string(&mut errors).await;
+            let mut errors = Vec::with_capacity(4096);
+            let _ =
+                tokio::time::timeout(STDERR_DRAIN_TIMEOUT, stderr.read_to_end(&mut errors)).await;
+            let errors = String::from_utf8_lossy(&errors);
 
             return Err(io::Error::other(format!(
                 "SimpleX-CLI terminated unexpectedly: {exit}\n==== STDERR ====\n{errors}"
@@ -221,8 +224,21 @@ impl SimplexCliBuilder {
 
         Ok(SimplexCli {
             handle: Some(handle),
+            stderr_logger: Some(tokio::spawn(log_stderr(stderr))),
             port: self.port,
             version: Some(version),
         })
+    }
+}
+
+async fn log_stderr(stderr: ChildStderr) {
+    let mut reader = BufReader::new(stderr);
+    let mut line = Vec::new();
+
+    // Reading bytes, so that invalid UTF-8 cannot stop the draining
+    while let Ok(1..) = reader.read_until(b'\n', &mut line).await {
+        let message = String::from_utf8_lossy(line.trim_ascii_end());
+        log::warn!(target: "simplex_chat", "{message}");
+        line.clear();
     }
 }

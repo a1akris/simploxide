@@ -5,11 +5,11 @@ requests(commands) and receiving raw responses(JSON objects).
 
 ![overview](./docs/overview.svg)
 
-See [docs](https://docs.rs/simploxide-core)
+See [docs](https://docs.rs/simploxide-ws-core)
 
 ### Features
 
-##### Complete asynchronisity:
+##### Complete asynchronicity:
 
 Futures created by the same instance of a client are completely independent
 from each other. The event queue receives events independently from client

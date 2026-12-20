@@ -1,8 +1,8 @@
 //! Request registration and response routing task
 
-use crate::transmission;
+use crate::transmission::{self, Transmitter};
 
-use super::{Error, RequestId, Response, Result, ShutdownEmitter};
+use super::{Error, RequestId, Response, Result, ShutdownGuard};
 
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
@@ -17,27 +17,32 @@ type CommandReceiver = mpsc::UnboundedReceiver<ClientCommand>;
 type ResponseSender = mpsc::UnboundedSender<DeliveryCommand>;
 type ResponseReceiver = mpsc::UnboundedReceiver<DeliveryCommand>;
 
-/// Splitting a router into a client part and a dispatcher(ResponseRouter) part is necessarry to
+/// Splitting a router into a client part and a dispatcher(ResponseRouter) part is necessary to
 /// handle graceful shutdown correctly. With a single channel it would be impossible to block
 /// clients from booking new request `corrIds` after shutdown is initiated because the same channel
 /// is used to receive responses from the dispatcher task.
 ///
 /// The split allows to receive responses but stop receiving new booking requests.
 pub fn init(
+    transmitter: Transmitter,
     dispatching_cancellator: CancellationToken,
     transmission_interrupter: transmission::Interrupter,
-    shutdown: ShutdownEmitter,
+    shutdown: ShutdownGuard,
 ) -> (ClientRouter, ResponseRouter) {
     let (client_sender, client_receiver) = mpsc::unbounded_channel();
     let (response_sender, response_receiver) = mpsc::unbounded_channel();
 
-    tokio::spawn(routing_task(
-        client_receiver,
-        response_receiver,
-        dispatching_cancellator,
-        transmission_interrupter,
-        shutdown,
-    ));
+    tokio::spawn(async move {
+        routing_task(
+            client_receiver,
+            response_receiver,
+            transmitter,
+            dispatching_cancellator,
+            transmission_interrupter,
+        )
+        .await;
+        drop(shutdown);
+    });
 
     (
         ClientRouter {
@@ -57,9 +62,13 @@ pub struct ClientRouter {
 impl ClientRouter {
     /// Returns the [`tungstenite::Error::AlreadyClosed`] after shutdown was called or when
     /// connection was lost due to an internal WS error.
-    pub fn book(&self, id: RequestId, responder: Responder) -> Result {
+    pub fn request(&self, id: RequestId, command: String, responder: Responder) -> Result {
         self.sender
-            .send(ClientCommand::Book { id, responder })
+            .send(ClientCommand::Request {
+                id,
+                command,
+                responder,
+            })
             .map_err(|_| Arc::new(tungstenite::Error::AlreadyClosed))
     }
 
@@ -76,68 +85,81 @@ pub struct ResponseRouter {
 }
 
 impl ResponseRouter {
-    /// Delivers a response to the awaiting future. Must always succeed.
+    /// Delivers a response to the awaiting future
     pub fn deliver(&self, id: RequestId, response: Response) {
-        self.sender
+        // A missing router means that nobody is waiting for the result
+        if self
+            .sender
             .send(DeliveryCommand::Deliver { id, response })
-            .expect("Routing task exists while there are responses to deliver")
+            .is_err()
+        {
+            log::warn!("Dropping response for corrId {id}: router task already finished");
+        }
     }
 
     /// Initiates emergency shutdown due to internal [`tungstenite::Error`]
     pub fn shutdown(self, err: Error) {
-        self.sender
-            .send(DeliveryCommand::Shutdown(err))
-            .expect("Delivery error must be received by the router in any circumstances");
+        // A missing router means that nobody is waiting for the result
+        let _ = self.sender.send(DeliveryCommand::Shutdown(err));
     }
 }
 
 async fn routing_task(
     mut client_commands: CommandReceiver,
     mut responses: ResponseReceiver,
+    transmitter: Transmitter,
     dispatching_cancellator: CancellationToken,
     transmission_interrupter: transmission::Interrupter,
-    shutdown: ShutdownEmitter,
 ) {
     let mut router = InnerRouter::new();
 
-    let internal_error = normal_operation(&mut router, &mut client_commands, &mut responses).await;
-    let _ = transmission_interrupter.send(internal_error.clone());
+    let internal_error = normal_operation(
+        &mut router,
+        &transmitter,
+        &mut client_commands,
+        &mut responses,
+    )
+    .await;
 
     if let Some(err) = internal_error {
+        let _ = transmission_interrupter.send(Arc::clone(&err));
         error_handler(router, client_commands, responses, err).await;
         return;
     }
 
+    // The transmission task sends everything that is still queued and finishes by itself
+    drop(transmitter);
+
     if let Err(err) = graceful_shutdown(&mut router, &mut client_commands, &mut responses).await {
+        let _ = transmission_interrupter.send(Arc::clone(&err));
         error_handler(router, client_commands, responses, err).await;
     } else {
         dispatching_cancellator.cancel();
     }
 
     log::debug!("Router task finished");
-    let _ = shutdown.send(true);
 }
 
 /// Deliver responses to the awaiting futures
 async fn normal_operation(
     router: &mut InnerRouter,
+    transmitter: &Transmitter,
     client_commands: &mut CommandReceiver,
     responses: &mut ResponseReceiver,
 ) -> Option<Error> {
     loop {
         tokio::select! {
-            // Biased is required to avoid receiving responses before booking for them succeeds.
-            //
-            // This situation is theoretically possible under a heavy load when select! macro
-            // chooses to poll the `response` branch more frequently than the `cmd` branch.
-            // `biased;` prevents this by guaranteeing that the `cmd` branch is always polled
-            // first.
-            biased;
-
             cmd = client_commands.recv() => {
                 match cmd {
-                    // Register corrId for a response
-                    Some(ClientCommand::Book {id, responder }) => { router.book(id, responder); }
+                    // Register corrId for a response and only then send the request, so that the
+                    // response can never outrun its booking
+                    Some(ClientCommand::Request { id, command, responder }) => {
+                        router.book(id, responder);
+
+                        if let Err(err) = transmitter.make_request(id, command) {
+                            router.deliver(id, Err(err));
+                        }
+                    }
                     // "disconnect()" explicitly called
                     Some(ClientCommand::Shutdown) => {
                         client_commands.close();
@@ -156,14 +178,23 @@ async fn normal_operation(
                 match response {
                     // Deliver response by corrId
                     Some(DeliveryCommand::Deliver { id, response }) =>  {
-                        assert!(router.deliver(id, Ok(response)), "Request ID is booked before sending a request");
+                        if !router.deliver(id, Ok(response)) {
+                            log::error!("Dropping response for unknown corrId {id}");
+                        }
                     }
                     // WS error
                     Some(DeliveryCommand::Shutdown(err)) =>  {
+                        log::error!("Terminating the router task due to an error: {err}");
                         client_commands.close();
                         break Some(err);
                     }
-                    None => unreachable!("Dispatcher task always sends Shutdown before dropping the channel"),
+                    // The dispatcher got dropped without reporting an error, e.g. on a runtime
+                    // shutdown
+                    None => {
+                        log::debug!("Dispatcher task is gone, terminating the router task");
+                        client_commands.close();
+                        break Some(Arc::new(tungstenite::Error::ConnectionClosed));
+                    }
                 }
             }
         }
@@ -179,7 +210,7 @@ async fn graceful_shutdown(
     while let Some(cmd) = client_commands.recv().await {
         match cmd {
             // All requests after the shutdown signal are considered failed.
-            ClientCommand::Book { responder, .. } => {
+            ClientCommand::Request { responder, .. } => {
                 let _ = responder.send(Err(Arc::new(tungstenite::Error::AlreadyClosed)));
             }
             ClientCommand::Shutdown => {
@@ -195,17 +226,17 @@ async fn graceful_shutdown(
             // Deliver response by corrId
             Some(DeliveryCommand::Deliver { id, response }) => {
                 if !router.deliver(id, Ok(response)) {
-                    log::warn!(
-                        "Dropping response for unknown corrId {id} — request lost race with disconnect"
-                    );
+                    log::error!("Dropping response for unknown corrId {id}");
                 }
             }
             // WS_error
             Some(DeliveryCommand::Shutdown(err)) => {
+                log::error!("Terminating the router task due to an error: {err}");
                 return Err(err);
             }
             None => {
-                unreachable!("Dispatcher task always sends Shutdown before dropping the channel")
+                log::debug!("Dispatcher task is gone, terminating the router task");
+                return Err(Arc::new(tungstenite::Error::ConnectionClosed));
             }
         }
     }
@@ -222,16 +253,14 @@ async fn error_handler(
 ) {
     receiver.close();
 
-    log::error!("Terminating the router task due to an error: {error}");
-
     while let Some(cmd) = client_commands.recv().await {
         match cmd {
-            ClientCommand::Book { responder, .. } => {
+            ClientCommand::Request { responder, .. } => {
                 let _ = responder.send(Err(Arc::clone(&error)));
             }
             ClientCommand::Shutdown => {
                 log::warn!(
-                    "Ignoring disconnect() call because the client is already shutting down due to an error"
+                    "Ignoring disconnect() call because the client is already shutting down"
                 );
             }
         }
@@ -249,7 +278,11 @@ enum DeliveryCommand {
 }
 
 enum ClientCommand {
-    Book { id: RequestId, responder: Responder },
+    Request {
+        id: RequestId,
+        command: String,
+        responder: Responder,
+    },
     Shutdown,
 }
 
@@ -265,7 +298,7 @@ impl InnerRouter {
 
     fn book(&mut self, id: RequestId, responder: Responder) {
         let prev = self.table.insert(id, responder);
-        assert!(prev.is_none(), "Request ID cannot not be duplicated");
+        assert!(prev.is_none(), "Request ID cannot be duplicated");
     }
 
     fn deliver(&mut self, id: RequestId, result: Result<Response>) -> bool {
@@ -274,8 +307,6 @@ impl InnerRouter {
             let _ = responder.send(result);
             true
         } else {
-            // Unknown corrId here means the request lost the race with disconnect(): and we're
-            // getting a response to unregistered request
             false
         }
     }

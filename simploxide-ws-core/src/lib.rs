@@ -3,7 +3,7 @@
 //!
 //! 1. Requests batching under a heavy load.
 //!
-//! 2. Complete asynchonisity: futures created by the same instance of a client are fully
+//! 2. Complete asynchronicity: futures created by the same instance of a client are fully
 //!    independent from each other. The event queue receives events independently from client
 //!    actions.
 //!
@@ -20,7 +20,7 @@
 //!       futures are resolved you will receive all buffered events and then the event queue will be
 //!       closed.
 //!
-//! See [README on GitHub](https://github.com/a1akris/simploxide/tree/main/simploxide-core) for diagrams
+//! See [README on GitHub](https://github.com/a1akris/simploxide/tree/main/simploxide-ws-core) for diagrams
 //! demonstrating how all this works under the hood.
 //!
 //! -----
@@ -41,12 +41,12 @@ use serde::Deserialize;
 use simploxide_core::VersionInfo;
 use tokio::sync::{oneshot, watch};
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async,
-    tungstenite::{Message, client::IntoClientRequest as _},
+    MaybeTlsStream, WebSocketStream, connect_async_with_config,
+    tungstenite::{Message, client::IntoClientRequest as _, protocol::WebSocketConfig},
 };
 use tokio_util::sync::CancellationToken;
 
-use {router::ClientRouter, transmission::Transmitter};
+use router::ClientRouter;
 
 use std::sync::{
     Arc,
@@ -63,10 +63,15 @@ type WsOut =
     futures::stream::SplitSink<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>, Message>;
 type WsIn = futures::stream::SplitStream<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>>;
 
-type ShutdownEmitter = watch::Sender<bool>;
-type ShutdownSignal = watch::Receiver<bool>;
+// Nothing is ever sent through this channel. Each connection task holds a guard until it finishes
+type ShutdownGuard = watch::Sender<()>;
+type ShutdownSignal = watch::Receiver<()>;
 
 static REQUEST_ID: AtomicUsize = AtomicUsize::new(0);
+
+// A single response can carry whole contact or member lists, and exceeding the limit drops the
+// connection
+const MAX_RESPONSE_SIZE: usize = 256 << 20;
 
 #[cfg(feature = "cli")]
 pub mod cli;
@@ -88,43 +93,57 @@ fn next_request_id() -> RequestId {
 ///   localhost(`ws://127.0.0.1:{port}`) only. Any process or host that can reach the port has full,
 ///   unauthenticated control over the daemon, can intercept events and execute arbitrary commands.
 ///
+/// # Multiple connections
+///
+/// The daemon has a single event queue shared by all connections, so each event is delivered to
+/// only one of them, even if that connection's [`RawEventQueue`] was dropped. Use one connection per
+/// daemon and clone the [`RawClient`].
+///
 /// # Memory
 ///
 /// The [`RawEventQueue`] is backed by an unbounded channel. If events are not consumed they
 /// accumulate indefinitely. Either process events promptly or drop the queue immediately if your
-/// application does not need them
+/// application does not need them.
 ///
 /// # Example
 ///
 /// ```ignore
-/// let (client, events) = simploxide_core::connect("ws://127.0.0.1:5225").await?;
+/// let (client, events) = simploxide_ws_core::connect("ws://127.0.0.1:5225").await?;
 ///
 /// // (Optional) Drop the event queue if you're not planning to handle events
-/// drop(events)
+/// drop(events);
 ///
 /// let current_user  = client.send("/user".to_owned()).await?;
-/// println!("{}", serde_json::to_string_pretty(&current_user).unwrap());
+/// println!("{current_user}");
 /// ```
 pub async fn connect(simplex_daemon_url: &str) -> tungstenite::Result<(RawClient, RawEventQueue)> {
     let connection_request = simplex_daemon_url.into_client_request()?;
-    let (sockstream, _) = connect_async(connection_request).await?;
+    let config = WebSocketConfig::default()
+        .max_frame_size(Some(MAX_RESPONSE_SIZE))
+        .max_message_size(Some(MAX_RESPONSE_SIZE));
+    let (sockstream, _) = connect_async_with_config(connection_request, Some(config), true).await?;
     let (ws_out, ws_in) = sockstream.split();
 
     let dispatching_cancellator = CancellationToken::new();
     let (transmission_interrupter, transmission_interrupted) = oneshot::channel();
-    let (shutdown_tx, shutdown) = watch::channel(false);
+    let (shutdown_guard, shutdown) = watch::channel(());
 
+    let tx = transmission::init(ws_out, transmission_interrupted, shutdown_guard.clone());
     let (client_router, response_router) = router::init(
+        tx,
         dispatching_cancellator.clone(),
         transmission_interrupter,
-        shutdown_tx,
+        shutdown_guard.clone(),
     );
-    let tx = transmission::init(ws_out, transmission_interrupted);
-    let event_queue = dispatcher::init(ws_in, response_router, dispatching_cancellator);
+    let event_queue = dispatcher::init(
+        ws_in,
+        response_router,
+        dispatching_cancellator,
+        shutdown_guard,
+    );
 
     Ok((
         RawClient {
-            tx,
             router: client_router,
             shutdown,
         },
@@ -136,10 +155,9 @@ pub async fn connect(simplex_daemon_url: &str) -> tungstenite::Result<(RawClient
 /// receiving raw responses(JSON objects).
 ///
 /// You can use the client behind a shared reference, or you can clone it, in both cases the
-/// created futures will be indpenendent from each other.
+/// created futures will be independent from each other.
 #[derive(Clone)]
 pub struct RawClient {
-    tx: Transmitter,
     router: ClientRouter,
     shutdown: ShutdownSignal,
 }
@@ -153,14 +171,13 @@ impl RawClient {
         let id = next_request_id();
         let (responder, response) = oneshot::channel();
 
-        // IMPORTANT: It's crucial to book a request before sending it to the server to avoid the
-        // case when the response comes before the responder registration.
-        self.router.book(id, responder)?;
-        self.tx.make_request(id, command)?;
+        self.router.request(id, command, responder)?;
 
         response
             .await
-            .expect("Registered responders always deliver")
+            // The router is gone without answering, e.g. the runtime that owned the connection
+            // was shut down
+            .unwrap_or_else(|_| Err(Arc::new(tungstenite::Error::ConnectionClosed)))
     }
 
     /// Returns the version of the underlying SimpleX runtime.
@@ -211,20 +228,14 @@ impl RawClient {
     /// # Racing with [`Self::send`]
     ///
     /// If [`Self::send`] and [`Self::disconnect`] are called concurrently from different threads
-    /// the outcome depends on scheduling. If `send` wins the channel lock first, it will receive a
-    /// response as normal. If `disconnect` wins first, the `send` future will receive
-    /// [`tungstenite::Error::AlreadyClosed`].
-    ///
-    /// However, in the second case the request could have already been buffered and delivered to
-    /// the server by another thread while `disconnect` was executing on the current thread,
-    /// meaning the send command ran even though the client received an error. Thus `AlreadyClosed`
-    /// doesn't tell that the command wasn't executed, it only tells that the response wasn't
-    /// received because web socket connection was dropped. `.await` all `send` futures to
-    /// completion before calling `disconnect` to avoid this confusion.
+    /// the outcome depends on scheduling. If `send` gets ahead, it will receive a response as
+    /// normal. If `disconnect` gets ahead, the request is never sent to the server and the `send`
+    /// future will receive [`tungstenite::Error::AlreadyClosed`].
     pub fn disconnect(mut self) -> impl Future<Output = ()> {
         self.router.shutdown();
         async move {
-            let _ = self.shutdown.wait_for(|done| *done).await;
+            // Fails once all guards are dropped
+            let _ = self.shutdown.changed().await;
         }
     }
 }

@@ -18,15 +18,16 @@ Client.c -> Client.c: Disconnect
 Client.c -> Router.r: Shutdown
 
 optional1: optional(Cannot send any further\nrequests after disconnect) {
-  Client.c -> Router.r: corrId
+  Client.c -> Router.r: corrId + Request
   Router.r -> Client.c: Err(AlreadyClosed)
 }
 
-Router.r -> Client.c: Interrupt
+Router.r -> WS_Out: No more requests
 
-loop1: "loop: [for buffered requests]" {
-  Client.c -> WS_Out: Buffered Request
+loop1: "loop: [for queued requests]" {
+  WS_Out -> WS_Out: Send request
 }
+WS_Out -> WS_Out: Drop
 
 loop2: "loop: [until all corrIds are resolved]" {
   WS_In -> Dispatcher.d: Event
@@ -46,4 +47,3 @@ loop3: "loop: [for all buffered events]" {
   Dispatcher.d -> Dispatcher.d: Queue event
 }
 Dispatcher.d -> WS_In: Connection:\nDrop
-Client.c -> WS_Out: Connection:\nDrop
