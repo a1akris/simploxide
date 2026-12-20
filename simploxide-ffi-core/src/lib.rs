@@ -2,12 +2,13 @@
 //! [simploxide_sxcrt_sys] for setup instructions) that provides:
 //!
 //! 1. Multi-instance support: run many SimpleX-Chat instances from a single process. Each instance
-//!    is fully isolated. [`init`] and [`init_with_config`] create a single global worker thread on
+//!    is fully isolated. [`init`] and [`init_with_config`] create a single global worker on
 //!    the first call and manage it implicitly: all instances created through these functions are
-//!    served by that thread with fair round-robin scheduling and per-instance execution caps to
-//!    prevent starvation. To manage worker threads explicitly(e.g. to isolate heavy instances from
-//!    each other) use a [`WorkerPool`] and [`WorkerHandle::init`](if these are the only
-//!    initialisation functions your program calls, the global thread is never created)
+//!    served by that worker with fair round-robin scheduling and per-instance execution caps to
+//!    prevent starvation. A worker is a pair of OS threads: one executes commands and the
+//!    other receives events, so slow commands don't delay events. To manage worker threads explicitly(e.g. to
+//!    isolate heavy instances from each other) use a [`WorkerPool`] and [`WorkerHandle::init`]. The global worker
+//!    is never created if you stick to the [`WorkerPool`] and never reach to the [`init`] and [`init_with_config`] functions.
 //!
 //! 2. Complete asynchonisity: futures created by the same instance of a client are fully
 //!    independent from each other. The event queue receives events independently from client
@@ -28,6 +29,8 @@
 //! _Current implementation heavily depends on `tokio` runtime and won't work with other
 //! executors._
 
+mod db;
+mod events;
 mod worker;
 
 pub use simploxide_core::SimplexVersion;
@@ -36,6 +39,7 @@ pub use simploxide_sxcrt_sys::{
 };
 
 use serde::Deserialize;
+
 use simploxide_core::VersionInfo;
 
 pub use worker::{WorkerHandle, WorkerPool};
@@ -59,38 +63,42 @@ pub type EventReceiver = tokio::sync::mpsc::UnboundedReceiver<Result<Event>>;
 type ShutdownEmitter = tokio::sync::watch::Sender<bool>;
 type ShutdownSignal = tokio::sync::watch::Receiver<bool>;
 
-/// Configuration for an FFI worker thread.
+/// Configuration for an FFI worker.
 ///
 /// [`init_with_config`] applies it only on the first call, because that call creates the global
-/// worker thread. All subsequent calls reuse the already running thread and ignore this parameter
-/// entirely. [`WorkerPool::spawn`] applies it to the newly created dedicated thread.
+/// worker. All subsequent calls reuse the already running worker and ignore this parameter
+/// entirely. [`WorkerPool::spawn`] applies it to the newly created dedicated worker.
 #[derive(Debug, Clone)]
 pub struct WorkerConfig {
-    /// Maximum permissible event latency. Controls how long the worker thread may sleep between
-    /// polling cycles when all chats are idle. The sleep interval grows linearly from zero up to
-    /// this value as idle time accumulates. Sending any command resets the interval immediately by
-    /// waking the thread. Default: 1sec
+    /// Maximum permissible event latency. It's the time budget of one round in which the event
+    /// thread waits for the events of every chat in turn. Waits are short while events arrive and
+    /// grow to fill the budget while idle. A wait is at least 1ms, so the budget is exceeded when a
+    /// worker serves more chats than it has milliseconds. Default: 1sec
     pub max_event_latency: Duration,
 
-    /// Maximum number of chat instances the worker thread will serve simultaneously.
+    /// The longest the event thread waits for the events of a single chat. A longer wait means
+    /// fewer wake-ups while idle but slower disconnects. Default: 100ms
+    pub max_poll_wait: Duration,
+
+    /// Maximum number of chat instances the worker will serve simultaneously.
     /// Initialisation returns [`InitError::InstanceLimit`] when this limit is reached. Passing `0`
     /// is valid but prevents any chat from ever being created. Default: 10
     pub max_instances: usize,
 
-    /// Maximum number of commands executed per chat instance per scheduling iteration. Higher
-    /// values improve throughput under command bursts at the cost of increased latency for other
-    /// chat instances. Default: 2
+    /// Maximum number of commands executed for a chat instance before moving to the next one.
+    /// Higher values improve throughput under command bursts at the cost of increased latency for
+    /// other chat instances. At least one command is always executed. Default: 2
     pub max_cmds_per_iter: usize,
 
-    /// Maximum number of events drained per chat instance per scheduling iteration. Higher values
-    /// reduce event latency under event bursts at the cost of increased command latency for other
-    /// chat instances. Default 5
+    /// Maximum number of events received from a chat instance before moving to the next one.
+    /// Higher values improve throughput under event bursts at the cost of increased event latency
+    /// for other chat instances. At least one event is always received. Default: 10
     pub max_events_per_iter: usize,
 
-    /// The OS thread name. When not set, pool threads are named `sx-worker-{n}`, where `n` is the
-    /// index of the thread in its [`WorkerPool`], and the global thread is named
-    /// `sx-worker-global`. Note that Linux truncates thread names to 15 bytes in tools like `top`.
-    /// Default: `None`
+    /// The worker name. When not set, pool workers are named `sx-worker-{n}`, where `n` is the
+    /// index of the worker in its [`WorkerPool`], and the global worker is named `sx-global`. Each
+    /// worker runs commands on a thread with this name and receives events on a `{name}-ev` thread.
+    /// Note that Linux truncates thread names to 15 bytes in tools like `top`. Default: `None`
     pub name: Option<String>,
 }
 
@@ -98,9 +106,10 @@ impl Default for WorkerConfig {
     fn default() -> Self {
         Self {
             max_event_latency: Duration::from_secs(1),
+            max_poll_wait: Duration::from_millis(100),
             max_instances: 10,
             max_cmds_per_iter: 2,
-            max_events_per_iter: 5,
+            max_events_per_iter: 64,
             name: None,
         }
     }
@@ -113,6 +122,11 @@ impl WorkerConfig {
 
     pub fn with_event_latency(mut self, duration: Duration) -> Self {
         self.max_event_latency = duration;
+        self
+    }
+
+    pub fn max_poll_wait(mut self, duration: Duration) -> Self {
+        self.max_poll_wait = duration;
         self
     }
 
@@ -138,7 +152,7 @@ impl WorkerConfig {
 }
 
 /// Open a SimpleX database with default [`WorkerConfig`] and start receiving events on the global
-/// worker thread.
+/// worker.
 ///
 /// See [`init_with_config`] for full documentation.
 pub async fn init(
@@ -154,14 +168,14 @@ pub async fn init(
 /// events independently of client activity. Each init call creates a fully isolated instance with
 /// its own client and event queue, shutting down one instance does not affect any other.
 ///
-/// All FFI calls like event polling and command execution are running on a single global OS
-/// thread. The thread is created implicitly by the first call to this function or to [`init`] and
-/// is shared by all instances created through them. Creating a new instance blocks this thread for
-/// the full duration of the database initialisation(including migrations). All other currently
-/// active chat instances are frozen during the execution of this method.
+/// All FFI calls are running on the two OS threads of a single global worker: commands on one and
+/// event polling on the other. The worker is created implicitly by the first call to this function
+/// or to [`init`] and is shared by all instances created through them. Creating a new instance
+/// blocks the command thread for the full duration of the database initialisation(including
+/// migrations). Commands of all other instances wait during that time, events are still received.
 ///
-/// To manage worker threads explicitly use a [`WorkerPool`] and [`WorkerHandle::init`] instead. A
-/// program that never calls [`init`] or this function never creates the global thread.
+/// To manage workers explicitly use a [`WorkerPool`] and [`WorkerHandle::init`] instead. A
+/// program that never calls [`init`] or this function never creates the global worker.
 ///
 /// # Memory
 ///
@@ -201,15 +215,16 @@ pub async fn init_with_config(
 #[derive(Clone)]
 pub struct RawClient {
     tx: CmdTransmitter,
-    worker: worker::Worker,
+    worker: worker::ClientWaker,
     shutdown: ShutdownSignal,
+    database: Arc<db::DatabaseUser>,
 }
 
 impl RawClient {
     /// Send a raw SimpleX command and await its response.
     ///
     /// The command is sent immediately and the returned future directly awaits the response from
-    /// the worker thread.
+    /// the worker.
     pub async fn send(&self, command: Command) -> Result<Response> {
         let (responder, response) = tokio::sync::oneshot::channel();
 
@@ -231,7 +246,7 @@ impl RawClient {
 
     // Must be called only when the instance no longer accepts commands, otherwise it waits until
     // the instance is closed. A regular close sends `true` through the shutdown channel while a
-    // panicking worker thread drops the sender without sending anything.
+    // panicking worker drops the sender without sending anything.
     async fn closure_reason(&self) -> CallError {
         let mut shutdown = self.shutdown.clone();
         let _ = shutdown.wait_for(|closed| *closed).await;
@@ -297,6 +312,7 @@ impl RawClient {
     /// To guarantee ordering, await all `send` futures to completion before calling `disconnect`.
     pub fn disconnect(mut self) -> impl Future<Output = ()> {
         let _ = self.tx.send(ChatCommand::Disconnect);
+        self.database.release();
         self.worker.wake();
 
         async move {
@@ -318,7 +334,7 @@ pub struct RawEventQueue {
 impl RawEventQueue {
     /// Returns the next event from the queue, or `None` if the chat has shut down.
     ///
-    /// If the worker thread serving the chat panics, the last item of the queue is
+    /// If the worker serving the chat panics, the last item of the queue is
     /// [`CallError::WorkerDied`].
     pub async fn next_event(&mut self) -> Option<Result<Event>> {
         self.receiver.recv().await
@@ -381,10 +397,15 @@ impl DefaultUser {
 /// prefix: "bot" - creates ./bot_agent.db, ./bot_chat.db
 /// ```
 ///
-/// # Warning: overlapping prefixes
+/// # Overlapping prefixes
 ///
-/// Two instances whose prefixes share the same directory and stem will silently read and write the
-/// same files. This will produce DB errors and may cause DB corruptions
+/// Two instances whose prefixes share the same directory and stem use the same files. Within one
+/// process this is prevented: initialisation fails with [`InitError::DatabaseInUse`] while another
+/// instance uses the database. If that instance is disconnected or all its clients are dropped,
+/// initialisation waits until the database is closed instead.
+///
+/// Instances in different processes are not protected from each other. Sharing a database between
+/// them produces DB errors and may corrupt it.
 #[derive(Debug, Clone)]
 pub struct DbOpts {
     pub prefix: String,
@@ -395,7 +416,7 @@ pub struct DbOpts {
 impl DbOpts {
     /// Open an unencrypted SimpleX database at the given path prefix.
     ///
-    /// See [`DbOpts`] for an explanation of what `prefix` means and the overlap warning.
+    /// See [`DbOpts`] for an explanation of what `prefix` means and the overlap rules.
     pub fn unencrypted<P: AsRef<Path>>(db_path: P) -> Self {
         Self {
             prefix: db_path.as_ref().display().to_string(),
@@ -406,7 +427,7 @@ impl DbOpts {
 
     /// Open an encrypted SimpleX database at the given path prefix with the given passphrase.
     ///
-    /// See [`DbOpts`] for an explanation of what `prefix` means and the overlap warning.
+    /// See [`DbOpts`] for an explanation of what `prefix` means and the overlap rules.
     pub fn encrypted<P: AsRef<Path>, K: Into<String>>(prefix: P, key: K) -> Self {
         Self {
             prefix: prefix.as_ref().display().to_string(),
@@ -423,7 +444,7 @@ pub enum CallError {
     Sys(SysCallError),
     /// The chat instance is shut down. The command was not executed.
     Disconnected,
-    /// The worker thread serving the chat instance panicked. A command that was in flight may or
+    /// The worker serving the chat instance panicked. A command that was in flight may or
     /// may not have been executed.
     WorkerDied,
 }
@@ -439,7 +460,7 @@ impl std::fmt::Display for CallError {
         match self {
             Self::Sys(e) => e.fmt(f),
             Self::Disconnected => write!(f, "the chat instance is disconnected"),
-            Self::WorkerDied => write!(f, "the worker thread of the chat instance panicked"),
+            Self::WorkerDied => write!(f, "the worker of the chat instance panicked"),
         }
     }
 }
@@ -458,11 +479,13 @@ impl std::error::Error for CallError {
 pub enum InitError {
     /// The FFI layer or the SimpleX database failed.
     Sys(SysInitError),
-    /// The worker thread already serves [`WorkerConfig::max_instances`] chats.
+    /// The worker already serves [`WorkerConfig::max_instances`] chats.
     InstanceLimit,
     /// The database prefix or the display name of the default user is too long.
     InputTooLong,
-    /// The worker thread panicked.
+    /// Another instance in this process uses the database.
+    DatabaseInUse,
+    /// The worker panicked.
     WorkerDied,
 }
 
@@ -482,9 +505,10 @@ impl std::fmt::Display for InitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Sys(e) => e.fmt(f),
-            Self::InstanceLimit => write!(f, "the worker thread reached its instance limit"),
+            Self::InstanceLimit => write!(f, "the worker reached its instance limit"),
             Self::InputTooLong => write!(f, "the database prefix or the display name is too long"),
-            Self::WorkerDied => write!(f, "the worker thread panicked"),
+            Self::DatabaseInUse => write!(f, "the database is used by another chat instance"),
+            Self::WorkerDied => write!(f, "the worker panicked"),
         }
     }
 }
@@ -493,7 +517,9 @@ impl std::error::Error for InitError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Sys(e) => Some(e),
-            Self::InstanceLimit | Self::InputTooLong | Self::WorkerDied => None,
+            Self::InstanceLimit | Self::InputTooLong | Self::DatabaseInUse | Self::WorkerDied => {
+                None
+            }
         }
     }
 }

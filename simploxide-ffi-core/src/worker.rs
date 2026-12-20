@@ -1,24 +1,24 @@
-use slab::Slab;
-
-use simploxide_sxcrt_sys::SimpleXChat;
-
 use crate::{
-    CallError, ChatCommand, CmdReceiver, DbOpts, DefaultUser, EventTransmitter, InitError,
-    RawClient, RawEventQueue, ShutdownEmitter, SysCallError, SysInitError, WorkerConfig,
+    CallError, ChatCommand, CmdReceiver, DbOpts, DefaultUser, InitError, RawClient, RawEventQueue,
+    ShutdownEmitter, SysCallError, SysInitError, WorkerConfig,
+    db::{self, DatabaseLease, DatabaseUser},
+    events::{EventLink, Events, Failure},
 };
+
+use simploxide_sxcrt_sys::{CommandHandle, SimpleXChat};
+use slab::Slab;
 
 use std::{
     io,
     sync::{
-        Arc, OnceLock,
+        Arc, OnceLock, Weak,
         mpsc::{self, TryRecvError},
     },
     thread::{self, JoinHandle},
-    time::Duration,
 };
 
-const GLOBAL_THREAD_NAME: &str = "sxc-worker-global";
-const POOL_THREAD_PREFIX: &str = "sxc-worker-";
+const GLOBAL_THREAD_NAME: &str = "sx-global";
+const POOL_THREAD_PREFIX: &str = "sx-worker-";
 const MAX_PREALLOCATED_INSTANCES: usize = 64;
 
 type NewChatResponse = Result<(RawClient, RawEventQueue), InitError>;
@@ -35,19 +35,37 @@ pub fn init(config: WorkerConfig) -> &'static Worker {
     })
 }
 
-/// A cloneable handle to a dedicated worker thread created by [`WorkerPool::spawn`].
+fn spawn_worker(
+    config: WorkerConfig,
+    default_name: String,
+) -> io::Result<(Worker, JoinHandle<()>)> {
+    // `thread::Builder::spawn` panics on such names instead of returning an error
+    if config.name.as_ref().is_some_and(|name| name.contains('\0')) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "thread name contains a null byte",
+        ));
+    }
+
+    let (cmd, ctrl) = mpsc::channel();
+    let thread = WorkerThread::spawn(ctrl, config, default_name)?;
+
+    Ok((Worker(cmd), thread))
+}
+
+/// A cloneable handle to a dedicated worker created by [`WorkerPool::spawn`].
 ///
-/// Chat instances created with [`WorkerHandle::init`] are pinned to the thread behind the handle
-/// for their whole life. The thread keeps running for as long as any handle clone or any
+/// Chat instances created with [`WorkerHandle::init`] are pinned to the worker behind the handle
+/// for their whole life. The worker keeps running for as long as any handle clone or any
 /// [`RawClient`] created through it is alive.
 #[derive(Clone)]
 pub struct WorkerHandle(Worker);
 
 impl WorkerHandle {
-    /// Open a SimpleX database and start receiving events on the thread behind this handle.
+    /// Open a SimpleX database and start receiving events on the worker behind this handle.
     ///
     /// Works like [`crate::init_with_config`] except that the instance is served by the dedicated
-    /// thread instead of the global one. Fails with [`InitError::InstanceLimit`] when the thread
+    /// worker instead of the global one. Fails with [`InitError::InstanceLimit`] when the worker
     /// already serves [`WorkerConfig::max_instances`] chats.
     pub async fn init(
         &self,
@@ -58,9 +76,9 @@ impl WorkerHandle {
     }
 }
 
-/// An owner of dedicated worker threads.
+/// An owner of dedicated workers.
 ///
-/// Dropping the pool detaches its threads: they keep running until all their handles and clients
+/// Dropping the pool detaches its workers: they keep running until all their handles and clients
 /// are gone. Use [`WorkerPool::join`] to wait for that explicitly.
 #[derive(Default)]
 pub struct WorkerPool {
@@ -72,24 +90,24 @@ impl WorkerPool {
         Self::default()
     }
 
-    /// Start a new dedicated worker thread with its own `config` and return a handle to it.
+    /// Start a new dedicated worker with its own `config` and return a handle to it.
     ///
-    /// The thread is named after [`WorkerConfig::name`] or, if it's not set, `sxc-worker-{n}` where
-    /// `n` is the 1-based index of the thread in this pool.
+    /// The worker is named after [`WorkerConfig::name`] or, if it's not set, `sx-worker-{n}` where
+    /// `n` is the index of the worker in this pool.
     pub fn spawn(&mut self, config: WorkerConfig) -> io::Result<WorkerHandle> {
-        let default_name = format!("{POOL_THREAD_PREFIX}{}", self.threads.len() + 1);
+        let default_name = format!("{POOL_THREAD_PREFIX}{}", self.threads.len());
         let (worker, thread) = spawn_worker(config, default_name)?;
 
         self.threads.push(thread);
         Ok(WorkerHandle(worker))
     }
 
-    /// Block until every thread of the pool exits and return their results in spawn order.
+    /// Block until every worker of the pool exits and return their results in spawn order.
     ///
-    /// A thread exits only after all its [`WorkerHandle`] clones and all [`RawClient`]s created
-    /// through it are dropped, so this waits for the natural end of the threads and does not stop
-    /// them. Drop or disconnect everything that uses the threads first, otherwise this call never
-    /// returns. Wrap the call into `tokio::task::spawn_blocking` when calling from async code.
+    /// A worker exits only after all its [`WorkerHandle`] clones and all [`RawClient`]s created
+    /// through it are dropped, so this waits for the natural end of the workers and does not stop
+    /// them. Drop all of these first, otherwise this call never returns. Clones of a disconnected
+    /// client count too. Wrap the call into `tokio::task::spawn_blocking` when calling from async code.
     pub fn join(self) -> Vec<thread::Result<()>> {
         self.threads.into_iter().map(JoinHandle::join).collect()
     }
@@ -100,16 +118,25 @@ pub struct Worker(mpsc::Sender<WorkerCommand>);
 type WorkerCtrl = mpsc::Receiver<WorkerCommand>;
 
 impl Worker {
+    #[cfg(test)]
+    pub fn detached() -> Self {
+        Self(mpsc::channel().0)
+    }
+
     pub async fn spawn_chat(
         &self,
         default_user: DefaultUser,
         db_opts: DbOpts,
     ) -> Result<(RawClient, RawEventQueue), InitError> {
+        // `user` must live until the response arrives: the worker skips the request without it
+        let (lease, user) = db::open(&db_opts.prefix).await?;
         let (responder, response) = tokio::sync::oneshot::channel();
 
         self.0
             .send(WorkerCommand::NewChat(Box::new(NewChatParams {
                 worker: self.clone(),
+                lease,
+                user: Arc::downgrade(&user),
                 default_user,
                 db_opts,
                 responder,
@@ -124,13 +151,32 @@ impl Worker {
     }
 }
 
+/// Wakes the command thread when a client is dropped, so that it notices a chat without clients.
+/// Must be declared after the command transmitter: the channel has to disconnect first.
+#[derive(Clone)]
+pub struct ClientWaker(Worker);
+
+impl ClientWaker {
+    pub fn wake(&self) {
+        self.0.wake();
+    }
+}
+
+impl Drop for ClientWaker {
+    fn drop(&mut self) {
+        self.0.wake();
+    }
+}
+
 struct WorkerThread {
     ctrl: WorkerCtrl,
-    chats: Slab<Chat>,
+    chats: Slab<Commands>,
     poll_order: RoundRobin<usize>,
     remove_queue: Vec<usize>,
     config: WorkerConfig,
-    skipped_iterations: u8,
+    // Must be declared after `chats`: dropping it waits for the event thread, which has to own the
+    // last handles of the chats
+    events: EventLink,
 }
 
 impl WorkerThread {
@@ -140,6 +186,7 @@ impl WorkerThread {
         default_name: String,
     ) -> io::Result<JoinHandle<()>> {
         let name = config.name.take().unwrap_or(default_name);
+        let events = EventLink::spawn(&config, format!("{name}-ev"))?;
 
         thread::Builder::new().name(name).spawn(move || {
             let capacity = config.max_instances.min(MAX_PREALLOCATED_INSTANCES);
@@ -150,36 +197,24 @@ impl WorkerThread {
                 poll_order: RoundRobin::with_capacity(capacity),
                 remove_queue: Vec::with_capacity(capacity),
                 config,
-                skipped_iterations: 0,
+                events,
             }
             .run();
+
+            simploxide_sxcrt_sys::thread_done();
         })
     }
 
     fn run(mut self) {
-        let mut has_activity = false;
-
         loop {
-            if self.chats.is_empty() {
-                // Blocking wait for new chat instance request. All senders being gone means that no
-                // handle or client can reach this thread anymore.
-                let Ok(cmd) = self.ctrl.recv() else {
-                    return;
-                };
-
-                self.handle_ctrl_cmd(cmd);
-                self.drain_ctrl();
-
-                has_activity = true;
-                continue;
-            }
-
             // Need to update the order to correctly handle chat instance creations and removals
             // The call reuses the same allocation and is relativley cheap
             self.poll_order.set(self.chats.iter().map(|(k, _)| k));
 
+            let mut has_activity = false;
+
             for chat_key in self.poll_order.iter().copied() {
-                let status = self.chats[chat_key].handle_buffered_actions();
+                let status = self.chats[chat_key].execute(&self.events);
                 has_activity |= status.not_skipped();
 
                 if status.is_terminated() {
@@ -189,38 +224,23 @@ impl WorkerThread {
 
             for chat_key in self.remove_queue.drain(..) {
                 let chat = self.chats.remove(chat_key);
-                chat.close();
+                chat.close(chat_key, &self.events);
             }
 
             has_activity |= self.drain_ctrl();
 
             if has_activity {
                 self.poll_order.advance();
-                self.skipped_iterations = 0;
-                has_activity = false;
-            } else {
-                const EXTRA_SPINS: u8 = 4;
-                const SLEEP_STEP: u64 = 50;
-
-                self.skipped_iterations = self.skipped_iterations.saturating_add(1);
-
-                if self.skipped_iterations <= EXTRA_SPINS {
-                    std::thread::yield_now();
-                    continue;
-                }
-
-                let sleep_interval = std::cmp::min(
-                    self.config.max_event_latency,
-                    Duration::from_millis(
-                        (self.skipped_iterations - EXTRA_SPINS) as u64 * SLEEP_STEP,
-                    ),
-                );
-
-                if let Ok(cmd) = self.ctrl.recv_timeout(sleep_interval) {
-                    self.handle_ctrl_cmd(cmd);
-                    has_activity = true;
-                }
+                continue;
             }
+
+            // Every new command and dropped client sends a wake-up. All senders being gone means
+            // that no handle or client can reach this thread anymore.
+            let Ok(cmd) = self.ctrl.recv() else {
+                return;
+            };
+
+            self.handle_ctrl_cmd(cmd);
         }
     }
 
@@ -247,11 +267,18 @@ impl WorkerThread {
 
             #[cfg(test)]
             WorkerCommand::Panic => panic!("induced by a test"),
+
+            #[cfg(test)]
+            WorkerCommand::PanicEventThread => self.events.panic(),
         }
     }
 
     #[allow(clippy::boxed_local)]
     fn spawn_chat(&mut self, params: Box<NewChatParams>) {
+        if params.user.strong_count() == 0 {
+            return;
+        }
+
         let responder = params.responder;
 
         if self.chats.len() >= self.config.max_instances {
@@ -267,88 +294,75 @@ impl WorkerThread {
             }
         };
 
+        let Some(database) = params.user.upgrade() else {
+            return;
+        };
+
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (ev_tx, ev_rx) = tokio::sync::mpsc::unbounded_channel();
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
         let client = RawClient {
             tx: cmd_tx,
-            worker: params.worker,
+            worker: ClientWaker(params.worker.clone()),
             shutdown: shutdown_rx,
+            database,
         };
 
-        let events = RawEventQueue { receiver: ev_rx };
+        let event_queue = RawEventQueue { receiver: ev_rx };
 
-        self.chats.insert(Chat {
-            chat,
-            cmd_rx,
-            _panic_notice: PanicNotice(ev_tx.clone()),
+        let (command_handle, receive_handle) = chat.split();
+        let lease = Arc::new(params.lease);
+        let entry = self.chats.vacant_entry();
+
+        let events = Events::new(
+            entry.key(),
+            receive_handle,
+            Arc::clone(&lease),
             ev_tx,
+            params.worker,
+            self.config.max_events_per_iter,
+        );
+
+        entry.insert(Commands {
+            handle: command_handle,
+            lease,
+            cmd_rx,
             shutdown: shutdown_tx,
-            error: None,
+            failure: events.failure(),
             max_cmds_per_iter: self.config.max_cmds_per_iter,
-            max_events_per_iter: self.config.max_events_per_iter,
         });
 
-        let _ = responder.send(Ok((client, events)));
+        self.events.register(events);
+
+        let _ = responder.send(Ok((client, event_queue)));
     }
 }
 
-fn spawn_worker(
-    config: WorkerConfig,
-    default_name: String,
-) -> io::Result<(Worker, JoinHandle<()>)> {
-    // `thread::Builder::spawn` panics on such names instead of returning an error
-    if config.name.as_ref().is_some_and(|name| name.contains('\0')) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "thread name contains a null byte",
-        ));
-    }
-
-    let (cmd, ctrl) = mpsc::channel();
-    let thread = WorkerThread::spawn(ctrl, config, default_name)?;
-
-    Ok((Worker(cmd), thread))
-}
-
-struct Chat {
-    chat: SimpleXChat,
+struct Commands {
+    handle: CommandHandle,
+    // Must be declared after `handle`: the database is open for as long as any handle exists
+    lease: Arc<DatabaseLease>,
     cmd_rx: CmdReceiver,
-    ev_tx: EventTransmitter,
     shutdown: ShutdownEmitter,
-    error: Option<Arc<CallError>>,
+    failure: Failure,
     max_cmds_per_iter: usize,
-    max_events_per_iter: usize,
-    _panic_notice: PanicNotice,
 }
 
-impl Chat {
-    fn handle_buffered_actions(&mut self) -> Status {
-        let mut status = Status::Skipped;
-
-        for _ in 0..self.max_events_per_iter {
-            match self.chat.try_recv_msg() {
-                Ok(event) if event.is_empty() => break,
-                Ok(event) => {
-                    status = Status::Executed;
-                    let _ = self.ev_tx.send(Ok(event));
-                }
-                Err(err) => {
-                    let err = Arc::new(CallError::from(err));
-                    self.error = Some(err.clone());
-                    let _ = self.ev_tx.send(Err(err));
-
-                    return Status::Terminated;
-                }
-            }
+impl Commands {
+    fn execute(&mut self, events: &EventLink) -> Status {
+        if self.failure.get().is_some() {
+            return Status::Terminated;
         }
 
-        for _ in 0..self.max_cmds_per_iter {
+        let mut status = Status::Skipped;
+
+        for _ in 0..self.max_cmds_per_iter.max(1) {
             match self.cmd_rx.try_recv() {
                 Ok(ChatCommand::Execute(cmd, responder)) => {
                     status = Status::Executed;
-                    let output = self.chat.send_cmd(cmd);
+                    events.assert_alive();
+                    let output = self.handle.send_cmd(cmd);
                     let _ = responder.send(output.map_err(|e| Arc::new(e.into())));
                 }
                 Ok(ChatCommand::Disconnect) | Err(TryRecvError::Disconnected) => {
@@ -363,46 +377,25 @@ impl Chat {
         status
     }
 
-    fn close(mut self) {
-        let _ = self.chat.send_cmd("/_stop".to_owned());
+    /// Stops the chat, rejects the queued commands and leaves closing to the event thread.
+    fn close(mut self, key: usize, events: &EventLink) {
+        events.assert_alive();
+        let _ = self.handle.send_cmd("/_stop".to_owned());
 
         while let Ok(cmd) = self.cmd_rx.try_recv() {
             if let ChatCommand::Execute(_, responder) = cmd {
                 let _ = responder.send(Err(self
-                    .error
-                    .clone()
+                    .failure
+                    .get()
+                    .cloned()
                     .unwrap_or_else(|| Arc::new(CallError::Disconnected))));
             }
         }
 
         drop(self.cmd_rx);
-
-        // Give the Haskell sometime to submit the last events
-        //
-        // TODO: investigate waiting for a "chatStopped" event instead. This would be a reliable
-        // drain boundary, but it also extends the time the worker thread is unavailable to other
-        // chat instances. Research perfomanc costs
-        std::thread::yield_now();
-
-        loop {
-            match self.chat.try_recv_msg() {
-                Ok(event) => {
-                    if event.is_empty() {
-                        break;
-                    }
-
-                    let _ = self.ev_tx.send(Ok(event));
-                }
-                Err(e) => {
-                    let _ = self.ev_tx.send(Err(Arc::new(e.into())));
-                    break;
-                }
-            }
-        }
-
-        // Calls chat_close_store in the destructor
-        drop(self.chat);
-        let _ = self.shutdown.send(true);
+        drop(self.handle);
+        drop(self.lease);
+        events.retire(key, self.shutdown);
     }
 }
 
@@ -446,17 +439,6 @@ fn simplex_chat_init(default_user: DefaultUser, db_opts: DbOpts) -> Result<Simpl
     Ok(chat)
 }
 
-// A separate type because `Chat::close` moves fields out of `Chat`, so `Chat` cannot impl `Drop`
-struct PanicNotice(EventTransmitter);
-
-impl Drop for PanicNotice {
-    fn drop(&mut self) {
-        if thread::panicking() {
-            let _ = self.0.send(Err(Arc::new(CallError::WorkerDied)));
-        }
-    }
-}
-
 struct RoundRobin<T> {
     order: Vec<T>,
     pos: usize,
@@ -487,17 +469,19 @@ impl<T> RoundRobin<T> {
 
 enum WorkerCommand {
     NewChat(Box<NewChatParams>),
-    // Interrupts the backoff sleep so a newly queued command is processed without waiting for the
-    // next natural wake-up.
-    //
     // TODO: Consider splitting into a separate ZST channel to optimize memory utilization
     Wakeup,
     #[cfg(test)]
     Panic,
+    #[cfg(test)]
+    PanicEventThread,
 }
 
 struct NewChatParams {
     worker: Worker,
+    lease: DatabaseLease,
+    // Gone once the caller cancels the initialisation
+    user: Weak<DatabaseUser>,
     db_opts: DbOpts,
     default_user: DefaultUser,
     responder: NewChatResponder,
@@ -576,6 +560,48 @@ mod tests {
 
         let results = pool.join();
         assert_eq!(results.len(), 1);
+        assert!(results.into_iter().all(|result| result.is_err()));
+    }
+
+    #[tokio::test]
+    async fn a_panicked_event_thread_takes_the_worker_down() {
+        let dir = std::path::Path::new("./test_db/unit/event_panic");
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+
+        let mut pool = WorkerPool::new();
+        let handle = pool.spawn(WorkerConfig::new()).unwrap();
+
+        let (client, mut events) = handle
+            .init(
+                DefaultUser::bot("Deaf"),
+                DbOpts::unencrypted(dir.join("db")),
+            )
+            .await
+            .unwrap();
+
+        assert!((handle.0).0.send(WorkerCommand::PanicEventThread).is_ok());
+
+        let error = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match events.next_event().await {
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => break e,
+                    None => panic!("The event queue closed without an error"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(matches!(*error, CallError::WorkerDied));
+
+        let error = client.send("/users".to_owned()).await.unwrap_err();
+        assert!(matches!(*error, CallError::WorkerDied));
+
+        client.disconnect().await;
+        drop(handle);
+
+        let results = pool.join();
         assert!(results.into_iter().all(|result| result.is_err()));
     }
 }
