@@ -7,18 +7,21 @@
 //!
 //! ----
 //!
-//! A note-taker bot demonstrating how to handle dynamic complex menus
+//! A note-taking bot demonstrating the `commands!` macro with typed command arguments, access levels,
+//! feature gates, and menus that change together with the user's permissions.
 
 use simploxide_client::{
-    StreamEvents,
-    command_dispatch::{CmdExec, FromCtx},
+    command_dispatch::{CmdExec, FromArgs, FromCtx},
     prelude::*,
     ws::{self, ClientResult},
 };
 
 use std::{
+    cmp::Reverse,
     collections::HashMap,
     error::Error,
+    fmt,
+    num::NonZeroUsize,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -26,207 +29,69 @@ use std::{
 };
 
 simploxide_client::commands! {
-    ctx: ExecCtx,
-    filter: FilterCtx,
+    ctx: CmdCtx<'ctx>,
+    filter: Permissions,
     error: ws::ClientError,
 
-    // /help - not a menu command. empty usage block so `Commands::usage("help", _)` returns None
-    // and `?help` is treated as Unmatched by the caller.
-    cmd "help" |> exec_help {}
+    cmd "help" |> help {}
 
-    // No access guard. Visible in the top-level menu.
-    cmd "register" (menu) |> exec_register {
-        desc: "Create your account",
-        usage: "Usage: /register\n\nCreates a user account.",
-    }
+    cmd "register" gate(guest) (menu) |> register { desc: "Create your account" }
+    cmd "register" |> already_registered {}
+    cmd "deregister" [user] (menu) |> deregister { desc: "Remove your account" }
 
-    // ## NOTES SUBMENU
-
-    // /notes - menu group + access guard. Visible in the "Notes" submenu for registered users
-    // ?notes - will output a usage string
-    cmd "notes" [user] (menu: "Notes") |> exec_notes {
-        desc: "List your notes",
-        usage: "Usage: /notes\n\nLists all saved notes with their names.",
-    }
-    // /add - menu group + access guard. Visible in the "Notes" submenu for registered users
-    // `arg_hint` suggests that the command expect 2 arguments when user clicks menu button
-    // ?add - will output a usage string
-    cmd "add" [user] (menu: "Notes") |> exec_add {
+    cmd "notes" [user] (menu: "Notes") |> list_notes { desc: "List your notes" }
+    cmd "add" [user] (menu: "Notes") |> add_note {
         desc: "Add a note",
-        usage: "Usage: /add <name> <text>\n\nSaves a named note.",
+        usage: "/add <name> <text>\n/add \"<name with spaces>\" <text>",
         arg_hint: "<name> <text>",
     }
-    // /add - menu group + access guard. Visible in the "Notes" submenu for registered users
-    cmd "clear" [user] (menu: "Notes") |> exec_clear {
-        desc: "Clear all notes",
-        usage: "Usage: /clear\n\nDeletes all your notes.",
-    }
-
-    // /search - menu group + access guard + gate: only visible and reachable via "Notes" submenu when user is registered AND beta is on.
-    cmd "search" [user] gate(beta_on) (menu: "Notes") |> exec_search {
+    cmd "search" [user] gate(beta_on) (menu: "Notes") |> search_notes {
         desc: "Search notes (beta)",
-        usage: "Usage: /search <query>\n\nFull-text search across your notes.",
+        usage: "/search <query>",
         arg_hint: "<query>",
     }
+    cmd "clear" [user] (menu: "Notes") |> clear_notes { desc: "Delete all notes" }
 
-    // ## ADMIN SUBMENU
+    cmd "promote" [user] (menu: "Access") |> promote { desc: "Raise your access level" }
+    cmd "demote" [admin] (menu: "Access") |> demote { desc: "Lower your access level" }
 
-    // promote is visible on the user level for the demo pruposes
-    cmd "promote" [user] (menu: "Admin") |> exec_promote {
-        desc: "Escalate your priveleges",
-        usage: "Usage: /promote\n\nUser -> Admin -> Operator",
+    cmd "users" [admin] (menu: "Admin") |> list_users { desc: "List registered users" }
+    cmd "grant" [admin] (menu: "Admin") |> grant {
+        desc: "Grant admin access",
+        usage: "/grant <contact_id>",
+        arg_hint: "<contact_id>",
     }
-    // self-demotion for the demo pruposes
-    cmd "demote" [admin] (menu: "Admin") |> exec_demote {
-        desc: "Drop your current priveleges(demo)",
-        usage: "Usage: /demote\n\nOperator -> Admin -> User",
-    }
-
-    cmd "grant" [admin] (menu: "Admin") |> exec_grant {
-        desc: "Promote a user",
-        usage: "Usage: /grant <user_id>\n\nGrants admin access.",
-        arg_hint: "<user_id>",
-    }
-    cmd "revoke" [admin] (menu: "Admin") |> exec_revoke {
+    cmd "revoke" [admin] (menu: "Admin") |> revoke {
         desc: "Revoke admin access",
-        usage: "Usage: /revoke <user_id>\n\nRevokes admin access from a user.",
-        arg_hint: "<user_id>",
+        usage: "/revoke <contact_id>",
+        arg_hint: "<contact_id>",
     }
-
-    // Hidden from menu, but `?users` still returns the usage string.
-    cmd "users" [admin] |> exec_users {
-        usage: "Usage: /users\n\nLists all registered users and their access levels.",
-    }
-
-    // `enable_beta` is gated to beta-off: visible only while beta is disabled.
-    // `disable_beta` is gated to beta-on: visible only while beta is enabled.
-    // The two commands swap in the Admin menu as the flag flips this way
-    cmd "enable_beta"  [operator] gate(beta_off) (menu: "Admin") |> exec_enable_beta {
+    cmd "enable_beta" [operator] gate(beta_off) (menu: "Admin") |> enable_beta {
         desc: "Enable beta features",
-        usage: "Usage: /enable_beta\n\nTurns on experimental features for all users.",
     }
-    cmd "disable_beta" [operator] gate(beta_on)  (menu: "Admin") |> exec_disable_beta {
+    cmd "disable_beta" [operator] gate(beta_on) (menu: "Admin") |> disable_beta {
         desc: "Disable beta features",
-        usage: "Usage: /disable_beta\n\nTurns off experimental features.",
     }
 
-    // ## PREFIX COMMANDS inline action buttons generated by the bot
-    //
-    // After /notes, the bot lists notes with clickable /delete_<name> and
-    // /pin_<name> links. Users tap them rather than type them.
-    prefix "delete_" [user] |> exec_delete_note {
-        usage: "Usage: /delete_<name>\n\nDeletes the note with the given name.",
-    }
-    prefix "pin_" [user] gate(beta_on) |> exec_pin_note {
-        usage: "Usage: /pin_<name>\n\nPins a note to the top of your list (beta).",
-    }
+    // A tappable command in a message ends at the first space, so commands sent by the bot carry
+    // their argument in the name: `/read_1`, `/grant_42`.
+    prefix "read_" [user] |> read_note { usage: "/read_<number>" }
+    prefix "delete_" [user] |> delete_note { usage: "/delete_<number>" }
+    prefix "pin_" [user] gate(beta_on) |> pin_note { usage: "/pin_<number>" }
+    prefix "grant_" [admin] |> grant { usage: "/grant_<contact_id>" }
+    prefix "revoke_" [admin] |> revoke { usage: "/revoke_<contact_id>" }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum Access {
-    User,
-    Admin,
-    Operator,
-}
-
-struct State {
-    users: Mutex<HashMap<ChatId, Access>>,
-    notes: Mutex<HashMap<ChatId, Vec<(String, String)>>>, // (name, text)
-    beta: AtomicBool,
-}
-
-impl State {
-    fn new() -> Self {
-        Self {
-            users: Mutex::new(HashMap::new()),
-            notes: Mutex::new(HashMap::new()),
-            beta: AtomicBool::new(false),
-        }
-    }
-
-    fn access(&self, chat: ChatId) -> Option<Access> {
-        self.users.lock().unwrap().get(&chat).copied()
-    }
-
-    fn beta(&self) -> bool {
-        self.beta.load(Ordering::Relaxed)
-    }
-}
-
-// Command execution context, put everything that is potentially required to execute a command..
-struct ExecCtx {
-    chat: ChatId,
-    msg_id: MessageId,
-    bot: ws::Bot,
-    state: Arc<State>,
-}
-
-#[derive(Default)]
-struct FilterCtx {
-    access: Option<Access>,
-    beta: bool,
-}
-
-impl FilterCtx {
-    fn new(access: Option<Access>, beta: bool) -> Self {
-        Self { access, beta }
-    }
-}
-
-impl FromCtx<ExecCtx> for FilterCtx {
-    fn from_ctx(ctx: &ExecCtx) -> Self {
-        Self::new(ctx.state.access(ctx.chat), ctx.state.beta())
-    }
-}
-
-#[derive(Clone, Copy)]
-struct UserAccess(Option<Access>);
-
-impl FromCtx<FilterCtx> for UserAccess {
-    fn from_ctx(f: &FilterCtx) -> Self {
-        Self(f.access)
-    }
-}
-
-#[derive(Clone, Copy)]
-struct BetaState(bool);
-
-impl FromCtx<FilterCtx> for BetaState {
-    fn from_ctx(f: &FilterCtx) -> Self {
-        Self(f.beta)
-    }
-}
-
-fn user(UserAccess(a): UserAccess) -> bool {
-    a.is_some()
-}
-fn admin(UserAccess(a): UserAccess) -> bool {
-    a.is_some_and(|a| a >= Access::Admin)
-}
-fn operator(UserAccess(a): UserAccess) -> bool {
-    a == Some(Access::Operator)
-}
-
-fn beta_on(BetaState(on): BetaState) -> bool {
-    on
-}
-fn beta_off(BetaState(on): BetaState) -> bool {
-    !on
-}
-
-struct BotCtx {
-    bot: ws::Bot,
-    chat: ChatId,
-}
-
-impl FromCtx<ExecCtx> for BotCtx {
-    fn from_ctx(ctx: &ExecCtx) -> Self {
-        Self {
-            bot: ctx.bot.clone(),
-            chat: ctx.chat,
-        }
-    }
-}
+const HELP: &str = "\
+/register - create your account
+/deregister - remove your account and all notes
+/notes - list your notes
+/add <name> <text> - save a note
+/add \"<name with spaces>\" <text> - save a note with a long name
+/read_<number> - show a note
+/delete_<number> - delete a note
+/clear - delete all notes
+/help - show this message";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -239,520 +104,519 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let address = bot.address().await?;
     println!("Bot address: {address}");
 
-    let state = Arc::new(State::new());
-
-    // Set global default menu for unregistered users.
-    // Per-user menus are pushed via tweak_preferences_for_contact when
-    // a user registers or their role changes.
-    let default_menu = Commands::menu(&FilterCtx::default());
-    bot.update_preferences(move |p| p.commands = default_menu)
+    // New contacts see this menu until they register and get a personal one
+    let default_menu = Commands::menu(&Permissions::default());
+    bot.update_preferences(move |prefs| prefs.commands = default_menu)
         .await?;
 
-    let state_ref = state.clone();
+    let app = App {
+        bot,
+        state: Arc::default(),
+    };
 
-    events
-        .into_dispatcher(bot)
-        .on(move |ev: Arc<NewChatItems>, bot: ws::Bot| {
-            let state = state_ref.clone();
-            async move { on_messages(ev, bot, state).await }
-        })
-        .dispatch()
-        .await?;
+    events.into_dispatcher(app).on(new_msgs).dispatch().await?;
 
     cli.kill().await?;
     Ok(())
 }
 
-async fn on_messages(
-    ev: Arc<NewChatItems>,
-    bot: ws::Bot,
-    state: Arc<State>,
-) -> ClientResult<StreamEvents> {
+async fn new_msgs(ev: Arc<NewChatItems>, app: App) -> ClientResult<StreamEvents> {
     for (chat, msg, content) in ev.chat_items.filter_messages() {
-        let Some(text) = content.text() else { continue };
-
-        let ctx = ExecCtx {
-            chat,
-            msg_id: MessageId::from(msg),
-            bot: bot.clone(),
-            state: state.clone(),
+        let (Some(contact), Some(text)) = (chat.direct(), content.text()) else {
+            continue;
         };
 
-        match Commands::dispatch(text.trim(), &ctx).await {
-            CmdExec::Ran(Ok(())) => {}
+        let ctx = CmdCtx {
+            app: &app,
+            contact,
+            msg: msg.into(),
+        };
 
-            // Handler ran but returned an error (e.g. a failed network send).
-            CmdExec::Ran(Err(e)) => {
-                let _ = bot.send_msg(chat, format!("⚠️ {e}")).reply_to(msg).await;
-            }
-
-            // Input matched no known command name. Treat as freeform text.
-            // Also fires for `?help` since the `help` command has no usage block.
-            CmdExec::Unmatched => {
-                let _ = bot
-                    .send_msg(chat, "Unknown command. Try /help.")
-                    .reply_to(msg)
-                    .await;
-            }
-
-            // Command is known but the caller's access level doesn't satisfy it.
-            // E.g. a non-user typing /add, or a non-operator typing /grant.
-            CmdExec::AccessDenied => {
-                let _ = bot
-                    .send_msg(chat, "🚫 You don't have permission to use that command.")
-                    .reply_to(msg)
-                    .await;
-            }
-
-            // Command got invalid/unexpected argument
+        let reply = match Commands::dispatch(text.trim(), &ctx).await {
+            CmdExec::Ran(Ok(())) => continue,
+            CmdExec::Ran(Err(e)) => format!("⚠️ {e}"),
+            CmdExec::Unmatched => "Unknown command. Try /help.".to_owned(),
+            CmdExec::Denied { cmd_name } => format!("🚫 /{cmd_name}: permission denied."),
             CmdExec::InvalidArg { cmd_name, error } => {
-                let f = FilterCtx::new(state.access(chat), state.beta());
-                let hint = Commands::usage(cmd_name, &f).unwrap_or("No usage available.");
-
-                let _ = bot
-                    .send_msg(chat, format!("❌{error}\n\n{hint}"))
-                    .reply_to(msg)
-                    .await;
+                let usage = Commands::usage(cmd_name, &Permissions::from_ctx(&ctx));
+                format!("❌ {error}\n\n{}", usage.unwrap_or_default())
             }
+        };
+
+        if let Err(e) = ctx.reply(reply).await {
+            eprintln!("Failed to reply to contact {contact}: {e}");
         }
     }
 
     Ok(StreamEvents::Continue)
 }
 
-async fn set_user_menu(bot: &ws::Bot, chat: ChatId, state: &State) -> ClientResult<()> {
-    let Some(contact_id) = chat.direct() else {
-        return Ok(());
-    };
+// ---- Contexts ----
 
-    let menu = Commands::menu(&FilterCtx::new(state.access(chat), state.beta()));
-
-    bot.tweak_preferences_for_contact(contact_id, move |p| p.commands = menu)
-        .await?;
-
-    Ok(())
+#[derive(Clone)]
+struct App {
+    bot: ws::Bot,
+    state: Arc<State>,
 }
 
-async fn exec_help(ctx: BotCtx) -> ClientResult<()> {
-    ctx.bot
-        .send_msg(
-            ctx.chat,
-            "/register          - create your account\n\
-             /notes             - list your notes\n\
-             /add <name> <text> - save a note\n\
-             /clear             - delete all notes\n\
-             /help              - this message\n\
-             \n\
-             After /notes, tap /delete_<name> to remove a single note.",
-        )
-        .await?;
+impl App {
+    /// Shows the contact only those commands that are currently available to them.
+    async fn sync_menu(&self, contact: ContactId) -> ClientResult<()> {
+        let menu = Commands::menu(&self.state.permissions(contact));
 
-    Ok(())
-}
-
-async fn exec_register(ctx: &ExecCtx) -> ClientResult<()> {
-    // TODO: Handle locking gracefully
-    let already = {
-        let mut users = ctx.state.users.lock().unwrap();
-        match users.entry(ctx.chat) {
-            std::collections::hash_map::Entry::Occupied(_) => true,
-            std::collections::hash_map::Entry::Vacant(e) => {
-                e.insert(Access::User);
-                false
-            }
-        }
-    };
-
-    if already {
-        ctx.bot
-            .send_msg(ctx.chat, "You're already registered.")
-            .reply_to(ctx.msg_id)
+        self.bot
+            .tweak_preferences_for_contact(contact, move |prefs| prefs.commands = menu)
             .await?;
-    } else {
-        set_user_menu(&ctx.bot, ctx.chat, &ctx.state).await?;
-        ctx.bot
-            .send_msg(
-                ctx.chat,
-                "✅ Registered! Try /add <name> <text> to save your first note.",
-            )
-            .reply_to(ctx.msg_id)
-            .await?;
+
+        Ok(())
     }
 
-    Ok(())
+    async fn sync_all_menus(&self) -> ClientResult<()> {
+        let users = self.state.users();
+        let updates = users
+            .into_iter()
+            .map(|(contact, _)| self.sync_menu(contact));
+
+        futures::future::try_join_all(updates).await?;
+        Ok(())
+    }
 }
 
-async fn exec_notes(ctx: &ExecCtx) -> ClientResult<()> {
-    let list = ctx
-        .state
-        .notes
-        .lock()
-        .unwrap()
-        .get(&ctx.chat)
-        .cloned()
-        .unwrap_or_default();
-
-    let reply = if list.is_empty() {
-        "No notes yet. Use /add <name> <text>.".to_owned()
-    } else {
-        list.iter()
-            .map(|(name, text)| format!("• *{name}*: {text}  /delete_{name}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-
-    ctx.bot
-        .send_msg(ctx.chat, reply)
-        .reply_to(ctx.msg_id)
-        .await?;
-
-    Ok(())
+struct CmdCtx<'a> {
+    app: &'a App,
+    contact: ContactId,
+    msg: MessageId,
 }
 
-async fn exec_add(args: &str, ctx: &ExecCtx) -> ClientResult<()> {
-    let Some((name, text)) = args.split_once(char::is_whitespace) else {
-        ctx.bot
-            .send_msg(ctx.chat, "Usage: /add <name> <text>")
-            .reply_to(ctx.msg_id)
+impl CmdCtx<'_> {
+    async fn reply(&self, text: impl Into<String>) -> ClientResult<()> {
+        self.app
+            .bot
+            .send_msg(self.contact, text.into())
+            .reply_to(self.msg)
             .await?;
 
-        return Ok(());
-    };
-
-    let name = name.to_owned();
-    let text = text.trim().to_owned();
-
-    // TODO: Handle locking gracefully
-    let updated = {
-        let mut notes = ctx.state.notes.lock().unwrap();
-        let list = notes.entry(ctx.chat).or_default();
-        if let Some(entry) = list.iter_mut().find(|(n, _)| n == &name) {
-            entry.1 = text;
-            true
-        } else {
-            list.push((name.clone(), text));
-            false
-        }
-    };
-
-    if updated {
-        ctx.bot
-            .send_msg(ctx.chat, format!("✅ Note \"{name}\" updated."))
-            .reply_to(ctx.msg_id)
-            .await?;
-    } else {
-        ctx.bot
-            .send_msg(ctx.chat, format!("✅ Note \"{name}\" saved."))
-            .reply_to(ctx.msg_id)
-            .await?;
+        Ok(())
     }
 
-    Ok(())
+    fn notebook<T>(&self, f: impl FnOnce(&mut Notebook) -> T) -> T {
+        self.app.state.notebook(self.contact, f)
+    }
 }
 
-async fn exec_clear(ctx: &ExecCtx) -> ClientResult<()> {
-    ctx.state.notes.lock().unwrap().remove(&ctx.chat);
+// ---- Permissions ----
 
-    ctx.bot
-        .send_msg(ctx.chat, "🗑 All notes cleared.")
-        .reply_to(ctx.msg_id)
-        .await?;
-
-    Ok(())
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Access {
+    User,
+    Admin,
+    Operator,
 }
 
-async fn exec_search(args: &str, ctx: &ExecCtx) -> ClientResult<()> {
-    let query = args.to_lowercase();
+impl Access {
+    fn raised(self) -> Option<Self> {
+        match self {
+            Self::User => Some(Self::Admin),
+            Self::Admin => Some(Self::Operator),
+            Self::Operator => None,
+        }
+    }
 
-    let matches: Vec<_> = {
-        let notes = ctx.state.notes.lock().unwrap();
+    fn lowered(self) -> Option<Self> {
+        match self {
+            Self::User => None,
+            Self::Admin => Some(Self::User),
+            Self::Operator => Some(Self::Admin),
+        }
+    }
+}
+
+/// Everything the predicates need to decide whether a command is available.
+#[derive(Default)]
+struct Permissions {
+    access: Option<Access>,
+    beta: bool,
+}
+
+impl FromCtx<CmdCtx<'_>> for Permissions {
+    fn from_ctx(ctx: &CmdCtx<'_>) -> Self {
+        ctx.app.state.permissions(ctx.contact)
+    }
+}
+
+// `None` is less than any access level so unregistered contacts never pass these checks
+
+fn guest(p: &Permissions) -> bool {
+    p.access.is_none()
+}
+
+fn user(p: &Permissions) -> bool {
+    p.access >= Some(Access::User)
+}
+
+fn admin(p: &Permissions) -> bool {
+    p.access >= Some(Access::Admin)
+}
+
+fn operator(p: &Permissions) -> bool {
+    p.access >= Some(Access::Operator)
+}
+
+fn beta_on(p: &Permissions) -> bool {
+    p.beta
+}
+
+fn beta_off(p: &Permissions) -> bool {
+    !p.beta
+}
+
+// ---- Account commands ----
+
+async fn help(ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    ctx.reply(HELP).await
+}
+
+async fn register(ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    ctx.app.state.register(ctx.contact);
+    ctx.app.sync_menu(ctx.contact).await?;
+    ctx.reply("✅ Registered! Try /add <name> <text> to save your first note.")
+        .await
+}
+
+async fn already_registered(ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    ctx.reply("You're already registered.").await
+}
+
+async fn deregister(ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    ctx.app.state.deregister(ctx.contact);
+    ctx.app.sync_menu(ctx.contact).await?;
+    ctx.reply("Account removed. Use /register to start fresh.")
+        .await
+}
+
+// ---- Note commands ----
+
+async fn list_notes(ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    let list = ctx.notebook(|notes| notes.list(|_| true));
+
+    if list.is_empty() {
+        ctx.reply("No notes yet. Use /add <name> <text>.").await
+    } else {
+        ctx.reply(list).await
+    }
+}
+
+async fn search_notes(query: &str, ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    let list = ctx.notebook(|notes| notes.list(|note| note.contains(query)));
+
+    if list.is_empty() {
+        ctx.reply(format!("No notes matching \"{query}\".")).await
+    } else {
+        ctx.reply(list).await
+    }
+}
+
+async fn add_note(note: Note, ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    let name = note.name.clone();
+    let action = match ctx.notebook(|notes| notes.insert(note)) {
+        Some(_) => "updated",
+        None => "saved",
+    };
+
+    ctx.reply(format!("✅ Note \"{name}\" {action}.")).await
+}
+
+async fn read_note(number: NoteNumber, ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    let text = ctx.notebook(|notes| {
         notes
-            .get(&ctx.chat)
-            .into_iter()
-            .flatten()
-            .filter(|(name, text)| {
-                name.to_lowercase().contains(&query) || text.to_lowercase().contains(&query)
-            })
-            .map(|(name, text)| format!("• *{name}*: {text}"))
-            .collect()
-    };
+            .get(number)
+            .map(|note| format!("*{}*\n\n{}", note.name, note.text))
+    });
 
-    let reply = if matches.is_empty() {
-        format!("No notes matching \"{args}\".")
+    ctx.reply(text.unwrap_or_else(|| number.not_found())).await
+}
+
+async fn delete_note(number: NoteNumber, ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    match ctx.notebook(|notes| notes.remove(number)) {
+        Some(note) => {
+            ctx.reply(format!("🗑 Note \"{}\" deleted.", note.name))
+                .await
+        }
+        None => ctx.reply(number.not_found()).await,
+    }
+}
+
+async fn pin_note(number: NoteNumber, ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    if ctx.notebook(|notes| notes.pin(number)) {
+        ctx.reply(format!("📌 Note #{number} moved to the top."))
+            .await
     } else {
-        matches.join("\n")
-    };
-
-    ctx.bot
-        .send_msg(ctx.chat, reply)
-        .reply_to(ctx.msg_id)
-        .await?;
-
-    Ok(())
+        ctx.reply(number.not_found()).await
+    }
 }
 
-async fn exec_grant(args: &str, ctx: &ExecCtx) -> ClientResult<()> {
-    let Ok(raw) = args.trim().parse::<i64>() else {
-        ctx.bot
-            .send_msg(ctx.chat, "Usage: /grant <user_id>")
-            .reply_to(ctx.msg_id)
-            .await?;
-
-        return Ok(());
-    };
-
-    let target = ChatId::from(ContactId::from_raw(raw));
-
-    ctx.state
-        .users
-        .lock()
-        .unwrap()
-        .insert(target, Access::Admin);
-
-    set_user_menu(&ctx.bot, target, &ctx.state).await?;
-
-    ctx.bot
-        .send_msg(ctx.chat, format!("✅ User {raw} is now admin."))
-        .reply_to(ctx.msg_id)
-        .await?;
-
-    Ok(())
+async fn clear_notes(ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    ctx.notebook(Notebook::clear);
+    ctx.reply("🗑 All notes deleted.").await
 }
 
-async fn exec_revoke(args: &str, ctx: &ExecCtx) -> ClientResult<()> {
-    let Ok(raw) = args.trim().parse::<i64>() else {
-        ctx.bot
-            .send_msg(ctx.chat, "Usage: /revoke <user_id>")
-            .reply_to(ctx.msg_id)
-            .await?;
+// ---- Access commands ----
 
-        return Ok(());
-    };
+async fn promote(ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    match ctx.app.state.update_access(ctx.contact, Access::raised) {
+        Some(access) => {
+            ctx.app.sync_menu(ctx.contact).await?;
+            ctx.reply(format!("⬆️ You are now {access:?}.")).await
+        }
+        None => ctx.reply("Already at the highest level.").await,
+    }
+}
 
-    let target = ChatId::from(ContactId::from_raw(raw));
+async fn demote(ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    match ctx.app.state.update_access(ctx.contact, Access::lowered) {
+        Some(access) => {
+            ctx.app.sync_menu(ctx.contact).await?;
+            ctx.reply(format!("⬇️ You are now {access:?}.")).await
+        }
+        None => ctx.reply("Already at the lowest level.").await,
+    }
+}
 
-    // TODO: handle locking gracefully
-    let reply = {
-        let mut users = ctx.state.users.lock().unwrap();
-        match users.get(&target).copied() {
-            None => Err("User not found."),
-            Some(Access::Operator) => Err("Cannot revoke operator access this way."),
-            Some(_) => {
-                users.insert(target, Access::User);
-                Ok(())
+async fn grant(target: Target, ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    set_access(target, Access::Admin, ctx).await
+}
+
+async fn revoke(target: Target, ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    set_access(target, Access::User, ctx).await
+}
+
+async fn set_access(Target(contact): Target, access: Access, ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    let updated = ctx.app.state.update_access(contact, |current| {
+        (current != Access::Operator).then_some(access)
+    });
+
+    if updated.is_none() {
+        return ctx
+            .reply("This contact is not registered or is an operator.")
+            .await;
+    }
+
+    ctx.app.sync_menu(contact).await?;
+    ctx.reply(format!("✅ Contact {contact} is now {access:?}."))
+        .await
+}
+
+async fn list_users(ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    let mut users = ctx.app.state.users();
+    users.sort_by_key(|&(_, access)| Reverse(access));
+
+    let list: Vec<_> = users
+        .into_iter()
+        .map(|(contact, access)| match access {
+            Access::User => format!("{contact}: User  /grant_{contact}"),
+            Access::Admin => format!("{contact}: Admin  /revoke_{contact}"),
+            Access::Operator => format!("{contact}: Operator"),
+        })
+        .collect();
+
+    ctx.reply(list.join("\n")).await
+}
+
+async fn enable_beta(ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    ctx.app.state.set_beta(true);
+    ctx.app.sync_all_menus().await?;
+    ctx.reply("🧪 Beta features enabled: /search <query>, /pin_<number>.")
+        .await
+}
+
+async fn disable_beta(ctx: &CmdCtx<'_>) -> ClientResult<()> {
+    ctx.app.state.set_beta(false);
+    ctx.app.sync_all_menus().await?;
+    ctx.reply("Beta features disabled.").await
+}
+
+// ---- Command arguments ----
+
+impl FromArgs for Note {
+    type Err = &'static str;
+
+    fn from_args(args: &str) -> Result<Self, Self::Err> {
+        let (name, text) = match args.strip_prefix('"') {
+            Some(rest) => rest
+                .split_once('"')
+                .ok_or("Unclosed quote in the note name.")?,
+            None => args
+                .split_once(char::is_whitespace)
+                .ok_or("Expected a note name followed by a text.")?,
+        };
+
+        let (name, text) = (name.trim(), text.trim());
+
+        if name.is_empty() || text.is_empty() {
+            return Err("Note name and text cannot be empty.");
+        }
+
+        Ok(Self {
+            name: name.to_owned(),
+            text: text.to_owned(),
+        })
+    }
+}
+
+/// A position in the list of notes starting from 1.
+#[derive(Clone, Copy)]
+struct NoteNumber(NonZeroUsize);
+
+impl NoteNumber {
+    fn index(self) -> usize {
+        self.0.get() - 1
+    }
+
+    fn not_found(self) -> String {
+        format!("No note #{self}.")
+    }
+}
+
+impl fmt::Display for NoteNumber {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl FromArgs for NoteNumber {
+    type Err = &'static str;
+
+    fn from_args(args: &str) -> Result<Self, Self::Err> {
+        args.parse()
+            .map(Self)
+            .map_err(|_| "Expected a positive note number.")
+    }
+}
+
+/// A contact whose access level is being changed.
+struct Target(ContactId);
+
+impl FromArgs for Target {
+    type Err = &'static str;
+
+    fn from_args(args: &str) -> Result<Self, Self::Err> {
+        args.parse()
+            .map(Self)
+            .map_err(|_| "Expected a numeric contact ID.")
+    }
+}
+
+// ---- State ----
+
+#[derive(Default)]
+struct State {
+    users: Mutex<HashMap<ContactId, Access>>,
+    notebooks: Mutex<HashMap<ContactId, Notebook>>,
+    beta: AtomicBool,
+}
+
+impl State {
+    fn permissions(&self, contact: ContactId) -> Permissions {
+        Permissions {
+            access: self.users.lock().unwrap().get(&contact).copied(),
+            beta: self.beta.load(Ordering::Relaxed),
+        }
+    }
+
+    fn users(&self) -> Vec<(ContactId, Access)> {
+        let users = self.users.lock().unwrap();
+        users.iter().map(|(&id, &access)| (id, access)).collect()
+    }
+
+    fn register(&self, contact: ContactId) {
+        let mut users = self.users.lock().unwrap();
+        users.entry(contact).or_insert(Access::User);
+    }
+
+    fn deregister(&self, contact: ContactId) {
+        self.users.lock().unwrap().remove(&contact);
+        self.notebooks.lock().unwrap().remove(&contact);
+    }
+
+    /// Returns the new access level or `None` if it was left unchanged.
+    fn update_access(
+        &self,
+        contact: ContactId,
+        update: impl FnOnce(Access) -> Option<Access>,
+    ) -> Option<Access> {
+        let mut users = self.users.lock().unwrap();
+        let access = users.get_mut(&contact)?;
+        *access = update(*access)?;
+        Some(*access)
+    }
+
+    fn notebook<T>(&self, contact: ContactId, f: impl FnOnce(&mut Notebook) -> T) -> T {
+        f(self.notebooks.lock().unwrap().entry(contact).or_default())
+    }
+
+    fn set_beta(&self, enabled: bool) {
+        self.beta.store(enabled, Ordering::Relaxed);
+    }
+}
+
+struct Note {
+    name: String,
+    text: String,
+}
+
+impl Note {
+    fn contains(&self, query: &str) -> bool {
+        let query = query.to_lowercase();
+        self.name.to_lowercase().contains(&query) || self.text.to_lowercase().contains(&query)
+    }
+}
+
+#[derive(Default)]
+struct Notebook(Vec<Note>);
+
+impl Notebook {
+    /// Formats matching notes as a list with tappable `/read_<number>` commands.
+    fn list(&self, filter: impl Fn(&Note) -> bool) -> String {
+        let lines: Vec<_> = (1..)
+            .zip(&self.0)
+            .filter(|(_, note)| filter(note))
+            .map(|(number, note)| format!("{number}. {}  /read_{number}", note.name))
+            .collect();
+
+        lines.join("\n")
+    }
+
+    /// Returns the previous note with the same name.
+    fn insert(&mut self, note: Note) -> Option<Note> {
+        match self.0.iter_mut().find(|n| n.name == note.name) {
+            Some(existing) => Some(std::mem::replace(existing, note)),
+            None => {
+                self.0.push(note);
+                None
             }
         }
-    };
-
-    match reply {
-        Ok(()) => {
-            set_user_menu(&ctx.bot, target, &ctx.state).await?;
-            ctx.bot
-                .send_msg(ctx.chat, format!("✅ Admin access revoked from {raw}."))
-                .reply_to(ctx.msg_id)
-                .await
-                .map(drop)
-        }
-        Err(msg) => ctx
-            .bot
-            .send_msg(ctx.chat, msg)
-            .reply_to(ctx.msg_id)
-            .await
-            .map(drop),
     }
-}
 
-async fn exec_users(ctx: &ExecCtx) -> ClientResult<()> {
-    let lines: Vec<_> = {
-        let users = ctx.state.users.lock().unwrap();
-        users
-            .iter()
-            .map(|(id, a)| format!("- {id:?}: {a:?}"))
-            .collect()
-    };
+    fn get(&self, number: NoteNumber) -> Option<&Note> {
+        self.0.get(number.index())
+    }
 
-    let reply = if lines.is_empty() {
-        "No registered users.".to_owned()
-    } else {
-        lines.join("\n")
-    };
+    fn remove(&mut self, number: NoteNumber) -> Option<Note> {
+        (number.index() < self.0.len()).then(|| self.0.remove(number.index()))
+    }
 
-    ctx.bot
-        .send_msg(ctx.chat, reply)
-        .reply_to(ctx.msg_id)
-        .await?;
-
-    Ok(())
-}
-
-async fn exec_enable_beta(ctx: &ExecCtx) -> ClientResult<()> {
-    ctx.state.beta.store(true, Ordering::Relaxed);
-    push_all_menus(&ctx.bot, &ctx.state).await?;
-
-    ctx.bot
-        .send_msg(ctx.chat, "🧪 Beta features enabled.")
-        .reply_to(ctx.msg_id)
-        .await?;
-
-    Ok(())
-}
-
-async fn exec_disable_beta(ctx: &ExecCtx) -> ClientResult<()> {
-    ctx.state.beta.store(false, Ordering::Relaxed);
-    push_all_menus(&ctx.bot, &ctx.state).await?;
-
-    ctx.bot
-        .send_msg(ctx.chat, "Beta features disabled.")
-        .reply_to(ctx.msg_id)
-        .await?;
-
-    Ok(())
-}
-
-async fn push_all_menus(bot: &ws::Bot, state: &State) -> ClientResult<()> {
-    let chats: Vec<ChatId> = state.users.lock().unwrap().keys().copied().collect();
-
-    futures::future::join_all(
-        chats
-            .into_iter()
-            .map(|chat| set_user_menu(bot, chat, state)),
-    )
-    .await;
-
-    Ok(())
-}
-
-async fn exec_promote(ctx: &ExecCtx) -> ClientResult<()> {
-    // TODO: handle locking gracefully
-    let next = {
-        let mut users = ctx.state.users.lock().unwrap();
-        let next = match users.get(&ctx.chat).copied() {
-            Some(Access::User) => Some(Access::Admin),
-            Some(Access::Admin) => Some(Access::Operator),
-            _ => None,
-        };
-
-        if let Some(level) = next {
-            users.insert(ctx.chat, level);
-        }
-
-        next
-    };
-
-    match next {
-        Some(level) => {
-            set_user_menu(&ctx.bot, ctx.chat, &ctx.state).await?;
-            ctx.bot
-                .send_msg(ctx.chat, format!("⬆️ You are now {level:?}."))
-                .reply_to(ctx.msg_id)
-                .await?;
-        }
-
-        None => {
-            ctx.bot
-                .send_msg(ctx.chat, "Already at the highest level.")
-                .reply_to(ctx.msg_id)
-                .await?;
+    /// Moves the note to the top. Returns `false` if there is no such note.
+    fn pin(&mut self, number: NoteNumber) -> bool {
+        match self.0.get_mut(..=number.index()) {
+            Some(notes) => {
+                notes.rotate_right(1);
+                true
+            }
+            None => false,
         }
     }
 
-    Ok(())
-}
-
-async fn exec_demote(ctx: &ExecCtx) -> ClientResult<()> {
-    // TODO: handle locking gracefully
-    let next = {
-        let mut users = ctx.state.users.lock().unwrap();
-        let next = match users.get(&ctx.chat).copied() {
-            Some(Access::Operator) => Some(Access::Admin),
-            Some(Access::Admin) => Some(Access::User),
-            _ => None,
-        };
-
-        if let Some(level) = next {
-            users.insert(ctx.chat, level);
-        }
-
-        next
-    };
-
-    match next {
-        Some(level) => {
-            set_user_menu(&ctx.bot, ctx.chat, &ctx.state).await?;
-            ctx.bot
-                .send_msg(ctx.chat, format!("⬇️ You are now {level:?}."))
-                .reply_to(ctx.msg_id)
-                .await
-                .map(drop)
-        }
-        None => ctx
-            .bot
-            .send_msg(ctx.chat, "Already at the base level.")
-            .reply_to(ctx.msg_id)
-            .await
-            .map(drop),
-    }
-}
-
-async fn exec_delete_note(rest: &str, ctx: &ExecCtx) -> ClientResult<()> {
-    if rest.is_empty() {
-        ctx.bot
-            .send_msg(ctx.chat, "Usage: /delete_<name>")
-            .reply_to(ctx.msg_id)
-            .await?;
-
-        return Ok(());
-    }
-
-    // TODO: handle locking gracefully
-    let found = {
-        let mut notes = ctx.state.notes.lock().unwrap();
-        let list = notes.entry(ctx.chat).or_default();
-        let before = list.len();
-        list.retain(|(n, _)| n != rest);
-        list.len() < before
-    };
-
-    if found {
-        ctx.bot
-            .send_msg(ctx.chat, format!("🗑 Note \"{rest}\" deleted."))
-            .reply_to(ctx.msg_id)
-            .await?;
-    } else {
-        ctx.bot
-            .send_msg(ctx.chat, format!("No note named \"{rest}\"."))
-            .reply_to(ctx.msg_id)
-            .await?;
-    }
-
-    Ok(())
-}
-
-async fn exec_pin_note(rest: &str, ctx: &ExecCtx) -> ClientResult<()> {
-    // TODO: handle locking gracefully
-    let found = {
-        let mut notes = ctx.state.notes.lock().unwrap();
-        let list = notes.entry(ctx.chat).or_default();
-        if let Some(pos) = list.iter().position(|(n, _)| n == rest) {
-            let entry = list.remove(pos);
-            list.insert(0, entry);
-            true
-        } else {
-            false
-        }
-    };
-
-    if found {
-        ctx.bot
-            .send_msg(ctx.chat, format!("📌 Note \"{rest}\" pinned."))
-            .reply_to(ctx.msg_id)
-            .await
-            .map(drop)
-    } else {
-        ctx.bot
-            .send_msg(ctx.chat, format!("No note named \"{rest}\"."))
-            .reply_to(ctx.msg_id)
-            .await
-            .map(drop)
+    fn clear(&mut self) {
+        self.0.clear();
     }
 }
