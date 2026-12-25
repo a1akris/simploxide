@@ -49,7 +49,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let (farm, unhandled_events) = farm.run();
     // Not interested in unhandled events for this scenario but they're useful if you want to
-    // manage virtual/ghost bots(e.g. bots without their own event streams)
+    // manage ghosts(bots without their own event streams). `promote` turns a ghost into a bot
     unhandled_events.discard().await;
 
     let (junior_support, junior_events) = farm.take_bot(junior_support);

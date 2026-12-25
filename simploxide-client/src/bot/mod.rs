@@ -20,7 +20,7 @@ use simploxide_api_types::{
     GroupMember, GroupMemberRole, GroupPreferences, GroupProfile, GroupShortLinkData, JsonObject,
     LinkOwnerSig, LocalProfile, MsgContent, MsgContentTag, NetworkConfig, NewUser,
     PaginationByTime, PlanResolveMode, Preferences, Profile, SimplexDomainClaim, User, UserInfo,
-    client_api::{BadResponseError, ClientApi, ClientApiError as _},
+    client_api::{BadResponseError, ClientApi, ClientApiError},
     commands::ApiSetActiveUser,
     responses::{
         AcceptingContactRequestResponse, ActiveUserResponse, ApiChatsResponse,
@@ -39,6 +39,7 @@ use simploxide_api_types::{
 use std::sync::Arc;
 
 use futures::{FutureExt as _, TryFutureExt as _};
+use tokio::sync::Mutex;
 
 use crate::{
     ext::{
@@ -69,6 +70,8 @@ pub use farm::BotFarm;
 pub struct Bot<C> {
     client: C,
     user_id: i64,
+    /// Held while the profile is changed. A running farm shares it between the handles of a user
+    profile_lock: Arc<Mutex<()>>,
 }
 
 impl<C> Bot<C> {
@@ -83,172 +86,164 @@ impl<C> Bot<C> {
 
 impl<C: ClientApi> Bot<C> {
     #[cfg(feature = "farm")]
-    fn new(client: C, user_id: UserId) -> Self {
+    fn new(client: C, user_id: UserId, profile_lock: Arc<Mutex<()>>) -> Self {
         Self {
             client,
             user_id: user_id.raw(),
+            profile_lock,
         }
     }
 
-    pub async fn init(client: C, settings: BotSettings) -> Result<Self, C::Error> {
+    /// Initialise the bot described by the `settings`, creating its user if there is none.
+    ///
+    /// See [`BotSettings`] for what a launch changes.
+    pub async fn init(client: C, mut settings: BotSettings) -> Result<Self, C::Error> {
         let mut users = client.users().await?;
 
-        match settings.display_name.match_user(&mut users) {
-            Some(current) => Self::init_existing(client, current, settings).await,
-            None => Self::init_new(client, settings).await,
-        }
-    }
+        let user = loop {
+            if let Some(user) = settings.display_name.match_user(&mut users) {
+                break user.clone();
+            }
 
-    async fn init_existing(
-        client: C,
-        user: &mut User,
-        settings: BotSettings,
-    ) -> Result<Self, C::Error> {
+            if let Some(user) = Self::create_user(&client, &mut settings).await? {
+                break user;
+            }
+        };
+
         if !user.active_user {
             client
                 .api_set_active_user(ApiSetActiveUser::new(user.user_id))
                 .await?;
         }
 
-        let avatar = if let Some(preview) = settings.avatar {
-            Some(preview.resolve().await)
-        } else {
-            None
-        };
-
         let bot = Bot {
             client,
             user_id: user.user_id,
+            profile_lock: Arc::default(),
         };
-
-        let mut current = extract_profile(&mut user.profile);
-
-        current.display_name = settings.display_name.current();
-        let has_existing_address = current.contact_link.is_some();
-
-        // Preserve the contact_link only when the address will remain published after init.
-        // When auto_accept is None and an address exists, setup_auto_accept will call
-        // delete_address(), so passing contact_link=Some here would cause a spurious
-        // "set contact address" event immediately before "removed contact address".
-        let keep_contact_link = settings.auto_accept.is_some() || !has_existing_address;
-        let preserved_contact_link = keep_contact_link
-            .then(|| current.contact_link.take())
-            .flatten();
-
-        let profile = match settings.profile_settings {
-            Some(BotProfileSettings::Preferences(preferences)) => {
-                current.preferences = Some(preferences);
-                current.contact_link = preserved_contact_link;
-                current.image = avatar.or(current.image);
-                current.short_descr = settings.bio.or(current.short_descr);
-                current.description = settings.description.or(current.description);
-                current
-            }
-            Some(BotProfileSettings::FullProfile(mut new_profile)) => {
-                new_profile.contact_link = preserved_contact_link;
-                new_profile.image = new_profile.image.or(avatar);
-                new_profile.short_descr = new_profile.short_descr.or(settings.bio);
-                new_profile.description = new_profile.description.or(settings.description);
-                new_profile
-            }
-            None => {
-                let mut p = Self::default_profile(current.display_name);
-                p.contact_link = preserved_contact_link;
-                p.image = avatar;
-                p.short_descr = settings.bio;
-                p.description = settings.description;
-                p
-            }
-        };
-
-        bot.client
-            .update_profile(UserId::from_raw(user.user_id), profile)
-            .await?;
-
-        bot.setup_auto_accept(settings.auto_accept, has_existing_address)
-            .await?;
+        bot.apply(settings, user.profile.contact_link).await?;
 
         Ok(bot)
     }
 
-    async fn init_new(client: C, settings: BotSettings) -> Result<Self, C::Error> {
+    /// Create a user with the name from the `settings` and the default profile. Returns `None` if
+    /// SimpleX corrects the name to one that a user already has: the `settings` get the corrected
+    /// name then, and the user has to be searched for again
+    async fn create_user(client: &C, settings: &mut BotSettings) -> Result<Option<User>, C::Error> {
+        let requested_name = settings.display_name.current();
+        let new_user = NewUser {
+            profile: Some(Self::default_profile(requested_name.clone())),
+            client_service: false,
+            past_timestamp: false,
+            user_chat_relay: false,
+            undocumented: Default::default(),
+        };
+
+        match client.new_user(new_user).await {
+            Ok(response) => {
+                settings.correct_name(response.user.profile.display_name.clone());
+                Ok(Some(response.user.clone()))
+            }
+            Err(error) => match corrected_name(&error, &requested_name) {
+                Some(valid_name) => {
+                    settings.correct_name(valid_name);
+                    Ok(None)
+                }
+                None => Err(error),
+            },
+        }
+    }
+
+    /// Make the profile and the address look like the `settings`. The client must run commands as
+    /// the bot. `profile_link` is the address link of the current profile.
+    ///
+    /// Everything that was done already stays done, so calling this again repairs an interrupted
+    /// call
+    async fn apply(
+        &self,
+        settings: BotSettings,
+        profile_link: Option<String>,
+    ) -> Result<(), C::Error> {
+        // The profile can't tell whether there is an address: it may be unpublished, or gone while
+        // its link is still there
+        let has_address = self.find_address().await?.is_some();
+        let welcome_message = settings.auto_accept.clone();
+        // Sending the link of a published address keeps contacts from seeing it removed and set
+        // again
+        let contact_link = profile_link.filter(|_| has_address);
+        let profile = Self::profile_of(settings, contact_link).await;
+
+        {
+            // The guard is kept, so the lock is held during the update when it is free. When it is
+            // taken, the `Err` is ignored on purpose: a bot farm waits for this launch, and a
+            // profile change that is no longer polled keeps the lock for good, so waiting could
+            // block the whole farm. The price is that a change which runs right now can overwrite
+            // the new settings. `publish_address` takes the lock too, so it is released before that
+            let _profile = self.profile_lock.try_lock();
+            self.client.update_profile(self.user_id(), profile).await?;
+        }
+
+        match welcome_message {
+            Some(welcome_message) => {
+                if !has_address {
+                    self.create_address().await?;
+                }
+
+                // Requests that arrive before auto accept is on are never accepted, so it has to
+                // be on before the address is published
+                self.configure_address(Self::address_settings(Some(welcome_message)))
+                    .await?;
+                self.publish_address().await?;
+            }
+            None if has_address => {
+                self.configure_address(Self::address_settings(None)).await?;
+            }
+            None => (),
+        }
+
+        Ok(())
+    }
+
+    async fn profile_of(settings: BotSettings, contact_link: Option<String>) -> Profile {
+        let name = settings.display_name.current();
         let avatar = if let Some(preview) = settings.avatar {
             Some(preview.resolve().await)
         } else {
             None
         };
 
-        let bot_profile = match settings.profile_settings {
+        let mut profile = match settings.profile_settings {
+            Some(BotProfileSettings::FullProfile(profile)) => profile,
             Some(BotProfileSettings::Preferences(preferences)) => {
-                let mut profile = Self::default_profile(settings.display_name.current());
+                let mut profile = Self::default_profile(name.clone());
                 profile.preferences = Some(preferences);
-                profile.image = avatar;
-                profile.short_descr = settings.bio;
-                profile.description = settings.description;
                 profile
             }
-            Some(BotProfileSettings::FullProfile(mut profile)) => {
-                profile.image = profile.image.or(avatar);
-                profile.short_descr = profile.short_descr.or(settings.bio);
-                profile.description = profile.description.or(settings.description);
-                profile
-            }
-            None => {
-                let mut profile = Self::default_profile(settings.display_name.current());
-                profile.image = avatar;
-                profile.short_descr = settings.bio;
-                profile.description = settings.description;
-                profile
-            }
+            None => Self::default_profile(name.clone()),
         };
 
-        let response = client
-            .new_user(NewUser {
-                profile: Some(bot_profile),
-                client_service: false,
-                past_timestamp: false,
-                user_chat_relay: false,
-                undocumented: Default::default(),
-            })
-            .await?;
-
-        let bot = Bot {
-            client,
-            user_id: response.user.user_id,
-        };
-
-        bot.setup_auto_accept(settings.auto_accept, false).await?;
-        Ok(bot)
+        profile.display_name = name;
+        profile.image = profile.image.or(avatar);
+        profile.short_descr = profile.short_descr.or(settings.bio);
+        profile.description = profile.description.or(settings.description);
+        profile.contact_link = contact_link;
+        profile
     }
 
-    async fn setup_auto_accept(
-        &self,
-        auto_accept: Option<String>,
-        has_existing_address: bool,
-    ) -> Result<(), C::Error> {
-        if let Some(welcome_message) = auto_accept {
-            if !has_existing_address {
-                self.get_or_create_address().await?;
-                self.publish_address().await?;
-            }
-
-            self.configure_address(AddressSettings {
-                business_address: false,
-                auto_accept: Some(AutoAccept {
-                    accept_incognito: false,
-                    undocumented: Default::default(),
-                }),
-                auto_reply: (!welcome_message.is_empty())
-                    .then(|| MsgContent::make_text(welcome_message)),
-                chat_layout: None,
+    /// Settings of an address that accepts contacts if there is a welcome message, even an empty one
+    fn address_settings(welcome_message: Option<String>) -> AddressSettings {
+        AddressSettings {
+            business_address: false,
+            auto_accept: welcome_message.is_some().then(|| AutoAccept {
+                accept_incognito: false,
                 undocumented: Default::default(),
-            })
-            .await?;
-        } else if has_existing_address {
-            self.delete_address().await?;
+            }),
+            auto_reply: welcome_message
+                .filter(|message| !message.is_empty())
+                .map(MsgContent::make_text),
+            chat_layout: None,
+            undocumented: Default::default(),
         }
-
-        Ok(())
     }
 
     /// This method allows ot wrap or replace the underlying bot client.
@@ -266,6 +261,7 @@ impl<C: ClientApi> Bot<C> {
         Bot {
             client: new_client,
             user_id: self.user_id,
+            profile_lock: self.profile_lock,
         }
     }
 
@@ -402,15 +398,23 @@ impl<C: ClientApi> Bot<C> {
     /// New addresses always use the full PQ address DR format. If an address already exists
     /// its format is preserved(call [`Bot::configure_address`] to migrate it)
     pub async fn get_or_create_address(&self) -> Result<String, C::Error> {
+        match self.find_address().await? {
+            Some(address) => Ok(address),
+            None => self.create_address().await,
+        }
+    }
+
+    /// `None` if the bot has no address
+    async fn find_address(&self) -> Result<Option<String>, C::Error> {
         match self.address().await {
-            Ok(address) => Ok(address),
+            Ok(address) => Ok(Some(address)),
             Err(e)
                 if e.bad_response()
                     .and_then(|e| e.chat_error())
                     .and_then(|e| e.error_store().map(|e| e.is_user_contact_link_not_found()))
                     .unwrap_or(false) =>
             {
-                self.create_address().await
+                Ok(None)
             }
             Err(e) => Err(e),
         }
@@ -426,23 +430,20 @@ impl<C: ClientApi> Bot<C> {
     }
 
     /// Make address visible in bot/user profile
-    pub fn publish_address(
-        &self,
-    ) -> impl Future<Output = Result<ApiSetProfileAddressResponse, C::Error>> {
-        self.client.publish_address(self.user_id())
+    pub async fn publish_address(&self) -> Result<ApiSetProfileAddressResponse, C::Error> {
+        let _profile = self.profile_lock.lock().await;
+        self.client.publish_address(self.user_id()).await
     }
 
     /// Hide address from bot/user profile
-    pub fn hide_address(
-        &self,
-    ) -> impl Future<Output = Result<ApiSetProfileAddressResponse, C::Error>> {
-        self.client.hide_address(self.user_id())
+    pub async fn hide_address(&self) -> Result<ApiSetProfileAddressResponse, C::Error> {
+        let _profile = self.profile_lock.lock().await;
+        self.client.hide_address(self.user_id()).await
     }
 
-    pub fn delete_address(&self) -> impl Future<Output = Result<(), C::Error>> {
-        self.client
-            .delete_address(self.user_id())
-            .map(|r| r.map(drop))
+    pub async fn delete_address(&self) -> Result<(), C::Error> {
+        let _profile = self.profile_lock.lock().await;
+        self.client.delete_address(self.user_id()).await.map(drop)
     }
 
     pub fn profile(&self) -> impl Future<Output = Result<Profile, C::Error>> {
@@ -453,10 +454,15 @@ impl<C: ClientApi> Bot<C> {
     }
 
     /// Fetches the current profile and applies `updater` to it before saving.
+    ///
+    /// The clones of a bot change the profile one at a time, so they don't overwrite each other's
+    /// changes. In a running bot farm this covers all handles of a user. Profile commands sent
+    /// directly through [`Self::client`] are not covered.
     pub async fn update_profile<F>(&self, updater: F) -> Result<ApiUpdateProfileResponse, C::Error>
     where
         F: 'static + Send + FnOnce(&mut Profile),
     {
+        let _profile = self.profile_lock.lock().await;
         let mut profile = self.profile().await?;
         updater(&mut profile);
         self.client
@@ -550,6 +556,7 @@ impl<C: ClientApi> Bot<C> {
     where
         F: 'static + Send + FnOnce(&mut Preferences),
     {
+        let _profile = self.profile_lock.lock().await;
         let mut response = self.client.show_active_user().await?;
         let response = Arc::get_mut(&mut response).unwrap();
 
@@ -1363,6 +1370,23 @@ impl crate::ffi::Bot {
 }
 
 /// Passed to [`Bot::init`] to configure bot identity and startup behaviour.
+///
+/// # What a launch changes
+///
+/// A launch makes the bot look like its settings: what is left out is reset to its default. This
+/// applies to [`Bot::init`], both `BotBuilder`s and the bot farm methods that take these settings.
+///
+/// The address is the exception, a launch never deletes it, because a deleted address can't be
+/// restored:
+///
+/// | Settings            | No address yet        | Address exists |
+/// |---------------------|-----------------------|----------------|
+/// | Without auto accept | None is created       | Kept, published or not as before. Auto accept is turned off and the welcome message is removed |
+/// | With auto accept    | Created and published | Kept and published. Auto accept is on, with the given welcome message or none |
+///
+/// Without auto accept, contact requests arrive as [`crate::events::ReceivedContactRequest`] and
+/// wait until the bot answers them. To delete the address call [`Bot::delete_address`], which makes
+/// the bot unreachable through it.
 #[derive(Debug, Clone)]
 pub struct BotSettings {
     pub display_name: BotName,
@@ -1387,6 +1411,13 @@ impl BotSettings {
         }
     }
 
+    /// Replace a display name that SimpleX doesn't accept with the `valid_name` it offers
+    fn correct_name(&mut self, valid_name: String) {
+        match &mut self.display_name {
+            BotName::Current(name) | BotName::Rename { to: name, .. } => *name = valid_name,
+        }
+    }
+
     pub fn with_avatar(mut self, avatar: ImagePreview) -> Self {
         self.avatar = Some(avatar);
         self
@@ -1402,13 +1433,15 @@ impl BotSettings {
         self
     }
 
-    /// Create a public auto-accepting address during the intialisation
+    /// Create a public auto-accepting address during the intialisation. See
+    /// [what a launch changes](BotSettings#what-a-launch-changes)
     pub fn auto_accept(mut self) -> Self {
         self.auto_accept = Some(String::default());
         self
     }
 
-    /// Create a public auto-accepting address with a welcome meesage during the intialisation
+    /// Create a public auto-accepting address with a welcome meesage during the intialisation. See
+    /// [what a launch changes](BotSettings#what-a-launch-changes)
     pub fn auto_accept_with(mut self, welcome_message: impl Into<String>) -> Self {
         self.auto_accept = Some(welcome_message.into());
         self
@@ -1551,9 +1584,12 @@ impl BotName {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum BotProfileSettings {
-    /// Apply only the given preferences; leave all other profile fields unchanged.
+    /// Use the default profile with these preferences. The other fields come from
+    /// [`BotSettings`], or are reset to their defaults.
     Preferences(Preferences),
-    /// Replace the entire profile.
+    /// Use this profile. Its display name is ignored in favour of the name in [`BotSettings`], and
+    /// its address link is managed by the bot. An empty avatar, bio or description is taken from
+    /// the settings.
     FullProfile(Profile),
 }
 
@@ -1680,4 +1716,10 @@ fn merge_preferences(mut old: Preferences, new: Preferences) -> Preferences {
     old.sessions = new.sessions.or(old.sessions);
     old.commands = new.commands.or(old.commands);
     old
+}
+
+/// The name SimpleX tried to create a user with, if it is taken and differs from the `requested` one
+fn corrected_name<E: ClientApiError>(error: &E, requested: &str) -> Option<String> {
+    let taken = error.bad_response()?.chat_error()?.error()?.user_exists()?;
+    (taken != requested).then(|| taken.clone())
 }

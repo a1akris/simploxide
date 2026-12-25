@@ -46,6 +46,9 @@ pub type Bot = crate::bot::Bot<crate::xftp::XftpClient<Client>>;
 pub type FarmBot = crate::bot::farm::FarmBot<Client>;
 
 #[cfg(feature = "farm")]
+pub type FarmGhost = crate::bot::farm::FarmGhost<Client>;
+
+#[cfg(feature = "farm")]
 pub type InitFarm = crate::bot::farm::InitFarm<Client, EventResult>;
 
 #[cfg(feature = "farm")]
@@ -389,13 +392,15 @@ impl BotBuilder {
         self
     }
 
-    /// Create public address and auto accept users
+    /// Create public address and auto accept users.
+    /// See [what a launch changes](BotSettings#what-a-launch-changes)
     pub fn auto_accept(mut self) -> Self {
         self.settings.auto_accept = Some(String::default());
         self
     }
 
-    /// Set a welcome message. This automatically creates a public address with enabled auto_accept
+    /// Set a welcome message. This automatically creates a public address with enabled auto_accept.
+    /// See [what a launch changes](BotSettings#what-a-launch-changes)
     pub fn auto_accept_with(mut self, welcome_message: impl Into<String>) -> Self {
         self.settings.auto_accept = Some(welcome_message.into());
         self
@@ -407,19 +412,22 @@ impl BotBuilder {
         self
     }
 
-    /// Set the bot bio (`short_descr`) during initialisation. Ignored when [`Self::with_profile`] is also set.
+    /// Set the bot bio (`short_descr`) during initialisation. With
+    /// [`Self::with_profile`] it is used if the profile leaves it empty.
     pub fn with_bio(mut self, bio: impl Into<String>) -> Self {
         self.settings.bio = Some(bio.into());
         self
     }
 
-    /// Set the bot description during initialisation. Ignored when [`Self::with_profile`] is also set.
+    /// Set the bot description during initialisation. With
+    /// [`Self::with_profile`] it is used if the profile leaves it empty.
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
         self.settings.description = Some(description.into());
         self
     }
 
-    /// Update/create the whole bot profile on launch
+    /// Update/create the whole bot profile on launch. The name of the bot wins over the display
+    /// name in the profile
     pub fn with_profile(mut self, profile: Profile) -> Self {
         self.settings = self
             .settings
