@@ -12,6 +12,7 @@
 
 use futures::TryStreamExt as _;
 use simploxide_client::{
+    Stopped,
     crypto::fs::TokioEncryptedFile,
     prelude::*,
     preview::Transcoder,
@@ -68,19 +69,27 @@ async fn main() -> Result<(), Box<dyn Error>> {
         token.cancel();
     });
 
-    let (mut events, ctx, mut buffered_events) = events
+    let Stopped {
+        mut events,
+        ctx,
+        mut unprocessed,
+        result,
+    } = events
         .into_dispatcher(Ctx::new(bot, MAX_CONCURRENT_PROCESSORS))
         .on(new_msgs)
         .on(file_cancelled)
         .on(send_error)
+        // A request that SimpleX rejects is logged and the bot goes on. Other errors stop it
+        .on_error(skip_bad_responses)
         // Gracefully process the Ctrl-C event executing all in-flight handlers to completion
         // before exiting
         .dispatch_with_cancellation(cancellation)
-        .await?;
+        .await;
 
     // ---- Graceful shutdown sequence ----
     // Dispatchers guarantee that all handlers are executed to completion before return so all is
-    // left is to save the buffered events somehwere for future processing.
+    // left is to save the unprocessed events somehwere for future processing. This is done also
+    // after an error, which is returned at the end.
 
     // Shutdown the internal backend
     ctx.bot.shutdown().await;
@@ -90,7 +99,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         match events.try_next().await {
             Ok(Some(ev)) => {
                 // Real impl should dump the events from the buf somewhere to process them on the next launch
-                buffered_events.push(ev);
+                unprocessed.push(ev);
             }
             Ok(None) => break,
             Err(e) => {
@@ -99,9 +108,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    if !buffered_events.is_empty() {
+    if !unprocessed.is_empty() {
         println!("Unandled events: ");
-        for ev in buffered_events {
+        for ev in unprocessed {
             print!("{:?}, ", ev.kind())
         }
     }
@@ -110,15 +119,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // reaped by the system. The Drop impl does it best to kill the process but it doesn't
     // guarantee success
     cli.kill().await?;
+    result?;
     Ok(())
 }
 
-async fn new_msgs(ev: Arc<NewChatItems>, ctx: Ctx) -> ws::ClientResult<StreamEvents> {
+async fn new_msgs(ev: Arc<NewChatItems>, ctx: Ctx) -> ws::ClientResult<ControlFlow<()>> {
     for (chat, msg, content) in ev.chat_items.filter_messages() {
         if msg.meta.item_text == "/die" {
             // Break drains all in-flight handlers to completion before the dispatcher returns,
             // so any ongoing downloads/uploads finish cleanly.
-            return Ok(StreamEvents::Break);
+            return Ok(ControlFlow::Break(()));
         }
 
         if content.text().is_some() {
@@ -176,10 +186,10 @@ async fn new_msgs(ev: Arc<NewChatItems>, ctx: Ctx) -> ws::ClientResult<StreamEve
         }
     }
 
-    Ok(StreamEvents::Continue)
+    Ok(ControlFlow::Continue(()))
 }
 
-async fn file_cancelled(ev: Arc<RcvFileSndCancelled>, ctx: Ctx) -> ws::ClientResult<StreamEvents> {
+async fn file_cancelled(ev: Arc<RcvFileSndCancelled>, ctx: Ctx) -> ws::ClientResult {
     if let Some(chat) = ChatId::from_chat_info(&ev.chat_item.chat_info) {
         ctx.bot
             .send_msg(
@@ -191,10 +201,10 @@ async fn file_cancelled(ev: Arc<RcvFileSndCancelled>, ctx: Ctx) -> ws::ClientRes
             .await?;
     }
 
-    Ok(StreamEvents::Continue)
+    Ok(())
 }
 
-async fn send_error(ev: Arc<SndFileError>, ctx: Ctx) -> ws::ClientResult<StreamEvents> {
+async fn send_error(ev: Arc<SndFileError>, ctx: Ctx) -> ws::ClientResult {
     eprintln!("Failed to send a file: {}", ev.error_message);
 
     if let Some(chat) = ev
@@ -214,7 +224,7 @@ async fn send_error(ev: Arc<SndFileError>, ctx: Ctx) -> ws::ClientResult<StreamE
             .await?;
     }
 
-    Ok(StreamEvents::Continue)
+    Ok(())
 }
 
 #[derive(Clone)]

@@ -114,13 +114,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         state: Arc::default(),
     };
 
-    events.into_dispatcher(app).on(new_msgs).dispatch().await?;
+    events
+        .into_dispatcher(app)
+        .on(new_msgs)
+        .on_error(skip_bad_responses)
+        .dispatch()
+        .await
+        .result?;
 
     cli.kill().await?;
     Ok(())
 }
 
-async fn new_msgs(ev: Arc<NewChatItems>, app: App) -> ClientResult<StreamEvents> {
+async fn new_msgs(ev: Arc<NewChatItems>, app: App) -> ClientResult {
     for (chat, msg, content) in ev.chat_items.filter_messages() {
         let (Some(contact), Some(text)) = (chat.direct(), content.text()) else {
             continue;
@@ -148,7 +154,7 @@ async fn new_msgs(ev: Arc<NewChatItems>, app: App) -> ClientResult<StreamEvents>
         }
     }
 
-    Ok(StreamEvents::Continue)
+    Ok(())
 }
 
 // ---- Contexts ----

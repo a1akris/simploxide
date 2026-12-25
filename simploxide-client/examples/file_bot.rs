@@ -11,7 +11,7 @@
 //! that allows to connect to running SimpleX-CLI instance instead of launching it
 //! programmatically(useful for debugging)
 
-use simploxide_client::{StreamEvents, preferences, prelude::*, ws};
+use simploxide_client::{preferences, prelude::*, ws};
 use std::{error::Error, sync::Arc};
 
 #[tokio::main]
@@ -43,16 +43,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .on(send_file_error)
         .on(send_file_complete)
         .on(new_msgs)
+        // Bad responses are logged and the bot goes on. Other errors stop it
+        .on_error(skip_bad_responses)
         .dispatch()
-        .await?;
+        .await
+        .result?;
 
     Ok(())
 }
 
-async fn new_msgs(ev: Arc<NewChatItems>, bot: ws::Bot) -> ws::ClientResult<StreamEvents> {
+async fn new_msgs(ev: Arc<NewChatItems>, bot: ws::Bot) -> ws::ClientResult<ControlFlow<()>> {
     for (chat, msg, _) in ev.chat_items.filter_messages() {
         if msg.meta.item_text.trim() == "/die" {
-            return Ok(StreamEvents::Break);
+            return Ok(ControlFlow::Break(()));
         }
 
         if !chat.is_direct() {
@@ -76,13 +79,10 @@ async fn new_msgs(ev: Arc<NewChatItems>, bot: ws::Bot) -> ws::ClientResult<Strea
         }
     }
 
-    Ok(StreamEvents::Continue)
+    Ok(ControlFlow::Continue(()))
 }
 
-async fn recv_file_cancelled(
-    ev: Arc<RcvFileSndCancelled>,
-    bot: ws::Bot,
-) -> ws::ClientResult<StreamEvents> {
+async fn recv_file_cancelled(ev: Arc<RcvFileSndCancelled>, bot: ws::Bot) -> ws::ClientResult {
     if let ChatInfo::Direct { ref contact, .. } = ev.chat_item.chat_info {
         bot.send_msg(
             contact,
@@ -92,13 +92,10 @@ async fn recv_file_cancelled(
         .await?;
     };
 
-    Ok(StreamEvents::Continue)
+    Ok(())
 }
 
-async fn recv_file_complete(
-    ev: Arc<RcvFileComplete>,
-    bot: ws::Bot,
-) -> ws::ClientResult<StreamEvents> {
+async fn recv_file_complete(ev: Arc<RcvFileComplete>, bot: ws::Bot) -> ws::ClientResult {
     println!("Received file:\n{:#?}", ev.chat_item.chat_item);
 
     if let ChatInfo::Direct { ref contact, .. } = ev.chat_item.chat_info {
@@ -110,10 +107,10 @@ async fn recv_file_complete(
             .await?;
     }
 
-    Ok(StreamEvents::Continue)
+    Ok(())
 }
 
-async fn recv_file_error(ev: Arc<RcvFileError>, bot: ws::Bot) -> ws::ClientResult<StreamEvents> {
+async fn recv_file_error(ev: Arc<RcvFileError>, bot: ws::Bot) -> ws::ClientResult {
     eprintln!("Error receiving a file:\n{ev:#?}");
 
     if let Some(ChatInfo::Direct { contact, .. }) = ev.chat_item.as_ref().map(|c| &c.chat_info) {
@@ -127,23 +124,20 @@ async fn recv_file_error(ev: Arc<RcvFileError>, bot: ws::Bot) -> ws::ClientResul
         .await?;
     }
 
-    Ok(StreamEvents::Continue)
+    Ok(())
 }
 
-async fn send_file_complete(
-    ev: Arc<SndFileCompleteXftp>,
-    bot: ws::Bot,
-) -> ws::ClientResult<StreamEvents> {
+async fn send_file_complete(ev: Arc<SndFileCompleteXftp>, bot: ws::Bot) -> ws::ClientResult {
     println!("Sent file to a user:\n{:#?}", ev.file_transfer_meta);
 
     if let ChatInfo::Direct { ref contact, .. } = ev.chat_item.chat_info {
         bot.send_msg(contact, "Gimme more!").await?;
     }
 
-    Ok(StreamEvents::Continue)
+    Ok(())
 }
 
-async fn send_file_error(ev: Arc<SndFileError>, bot: ws::Bot) -> ws::ClientResult<StreamEvents> {
+async fn send_file_error(ev: Arc<SndFileError>, bot: ws::Bot) -> ws::ClientResult {
     eprintln!("Error sending a file:\n{ev:#?}");
 
     if let Some(ChatInfo::Direct { contact, .. }) = ev.chat_item.as_ref().map(|c| &c.chat_info) {
@@ -157,5 +151,5 @@ async fn send_file_error(ev: Arc<SndFileError>, bot: ws::Bot) -> ws::ClientResul
         .await?;
     }
 
-    Ok(StreamEvents::Continue)
+    Ok(())
 }

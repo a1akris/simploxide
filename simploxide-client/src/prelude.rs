@@ -1,10 +1,11 @@
 //! Re-exports everything that is needed to send commands, match events and destructure responses
 
 pub use crate::{
-    ClientApi as _, StreamEvents,
+    ClientApi as _, OrBreak as _, SkipBadResponse as _,
     bot::{BotName, BotProfileSettings, BotSettings},
     client_api::*,
     commands::*,
+    dispatcher::skip_bad_responses,
     est_size::EstSize as _,
     events::*,
     ext::{
@@ -25,3 +26,5 @@ pub use crate::{
         SimplePreference, UpdatedMessage, User, UserInfo,
     },
 };
+
+pub use std::ops::ControlFlow;

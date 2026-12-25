@@ -141,15 +141,13 @@ async fn run_task(task: Task) {
         redirect_reply: task.redirect_reply,
     };
 
-    if let Err(e) = task
+    let stopped = task
         .events
         .into_dispatcher(ctx)
-        .on(
-            async |ev: Arc<ContactConnected>, ctx| -> ws::ClientResult<StreamEvents> {
-                ctx.bot.send_msg(&ev.contact, ctx.greetings).await?;
-                Ok(StreamEvents::Continue)
-            },
-        )
+        .on(async |ev: Arc<ContactConnected>, ctx| -> ws::ClientResult {
+            ctx.bot.send_msg(&ev.contact, ctx.greetings).await?;
+            Ok(())
+        })
         .on(async |ev: Arc<NewChatItems>, ctx| {
             for (chat, msg, _content) in ev.chat_items.filter_messages() {
                 ctx.bot
@@ -166,11 +164,13 @@ async fn run_task(task: Task) {
                     .await?;
             }
 
-            Ok(StreamEvents::Continue)
+            Ok(())
         })
+        .on_error(skip_bad_responses)
         .dispatch_with_cancellation(task.cancellation)
-        .await
-    {
+        .await;
+
+    if let Err(e) = stopped.result {
         eprintln!("Oops: {e}");
     }
 }

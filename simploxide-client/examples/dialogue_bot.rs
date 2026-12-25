@@ -11,7 +11,6 @@
 
 use async_trait::async_trait;
 use simploxide_client::{
-    StreamEvents,
     ext::FilterChatItems as _,
     ffi::{self, Bot, ClientResult, DbOpts},
     id::ChatId,
@@ -49,21 +48,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 "Accepted user: {} ({})",
                 ev.contact_request.profile.display_name, ev.contact_request.profile.full_name
             );
-            Ok(StreamEvents::Continue)
+            Ok(())
         })
         .seq(async |ev: Arc<ContactConnected>, dialogue| {
             dialogue.query_data(ChatId::from(&ev.contact)).await?;
-            Ok(StreamEvents::Continue)
+            Ok(())
         })
         // Inline lambdas are useful to pass some additional data/context to the particular handler
         // via async move(no data is really passed in this example)
         .seq(
-            async move |ev: Arc<NewChatItems>, dialogue| -> ffi::ClientResult<StreamEvents> {
+            async move |ev: Arc<NewChatItems>, dialogue| -> ffi::ClientResult<ControlFlow<()>> {
                 for (chat, msg, _content) in ev.chat_items.filter_messages() {
                     let input = msg.meta.item_text.trim().to_owned();
 
                     if input == "/die" {
-                        return Ok(StreamEvents::Break);
+                        return Ok(ControlFlow::Break(()));
                     }
 
                     if dialogue.process_input(chat, input).await?.has_terminated() {
@@ -76,11 +75,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
 
-                Ok(StreamEvents::Continue)
+                Ok(ControlFlow::Continue(()))
             },
         )
+        // A reply that SimpleX rejects doesn't end the dialogues with the other users
+        .on_error(skip_bad_responses)
         .sequential_dispatch()
-        .await?;
+        .await
+        .result?;
 
     Ok(())
 }

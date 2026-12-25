@@ -31,17 +31,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let address = bot.address().await?;
     println!("Bot address: {address}");
 
-    events.into_dispatcher(bot).on(new_msgs).dispatch().await?;
+    // The first error of a handler stops the bot. See other examples for how to tolerate errors
+    events
+        .into_dispatcher(bot)
+        .on(new_msgs)
+        .dispatch()
+        .await
+        .result?;
+
     cli.kill().await?;
     Ok(())
 }
 
-async fn new_msgs(ev: Arc<NewChatItems>, bot: ws::Bot) -> ClientResult<StreamEvents> {
+async fn new_msgs(ev: Arc<NewChatItems>, bot: ws::Bot) -> ClientResult<ControlFlow<()>> {
     // SimpleX sends a lot of utility messages like changed preferences and connection events.
     // These fake messages must be filtered out, we're interested only in real user messages
     for (chat, msg, content) in ev.chat_items.filter_messages() {
         if msg.meta.item_text.trim() == "/die" {
-            return Ok(StreamEvents::Break);
+            return Ok(ControlFlow::Break(()));
         }
 
         if let Some(num) = content
@@ -59,5 +66,5 @@ async fn new_msgs(ev: Arc<NewChatItems>, bot: ws::Bot) -> ClientResult<StreamEve
         }
     }
 
-    Ok(StreamEvents::Continue)
+    Ok(ControlFlow::Continue(()))
 }

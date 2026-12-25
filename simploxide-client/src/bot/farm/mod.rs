@@ -663,6 +663,8 @@ where
     /// This fails with [`CreateError::BotAlreadyTaken`] for a bot whose event stream was taken and
     /// is still alive. A prepared bot keeps the events it has received. If the initialisation of a
     /// ghost fails, it stays a ghost, and the events received meanwhile go to the general stream.
+    /// A dispatcher gives the stream back in [`Stopped::events`](crate::Stopped::events): drop or
+    /// [close](EventStream::close) it before you start the bot again.
     ///
     /// Unlike `prepare_bot`, this is available at runtime after [`run`](crate::bot::BotFarm::run).
     /// In order to route events correctly **all** event streams are paused and don't receive any

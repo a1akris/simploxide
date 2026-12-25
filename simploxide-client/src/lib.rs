@@ -47,19 +47,22 @@
 //! // The value provided here is passed into all event handlers as a second argument.
 //! events.into_dispatcher(bot)
 //!     .on(new_messages)
+//!     // Optional: without it the first error of a handler stops the dispatcher
+//!     .on_error(dispatcher::skip_bad_responses)
 //!     .dispatch()
-//!     .await?;
+//!     .await
+//!     .result?;
 //! ```
 //!
 //! Learn more about dispatchers in the [dispatcher] and [EventStream] docs.
 //!
 //! ### 4. Implement event handlers
 //!
-//! The first handler argument determines which event the handler processes. The [StreamEvents]
-//! type allows interrupting event dispatching via [`StreamEvents::Break`].
+//! The first handler argument determines which event the handler processes. The return type
+//! determines how it can stop the dispatcher, see [`HandlerOutput`].
 //!
 //! ```ignore
-//! async fn new_messages(ev: Arc<NewChatItems>, bot: Bot) -> ws::ClientResult<StreamEvents> {
+//! async fn new_messages(ev: Arc<NewChatItems>, bot: Bot) -> ws::ClientResult {
 //!     for (chat, msg, content) in ev.filter_messages() {
 //!         bot.update_msg_reaction(chat, msg, Reaction::Set("👍")).await?;
 //!
@@ -68,7 +71,7 @@
 //!            .await?;
 //!     }
 //!
-//!     Ok(StreamEvents::Continue)
+//!     Ok(())
 //! }
 //! ```
 //!
@@ -164,11 +167,12 @@ pub use simploxide_api_types::{
 #[cfg(feature = "cancellation")]
 pub use tokio_util::{self, sync::CancellationToken};
 
-pub use dispatcher::DispatchChain;
+pub use dispatcher::{DispatchChain, HandlerOutput, OrBreak, SkipBadResponse, Stopped};
 
 use futures::{Stream, TryStreamExt as _};
 
 use std::{
+    ops::ControlFlow,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
@@ -374,55 +378,95 @@ impl<P: EventParser> EventStream<P> {
         result
     }
 
-    pub async fn stream_events<E, F>(mut self, mut f: F) -> Result<Self, E>
+    /// Call `f` on each event until it stops, or the stream ends or fails. See
+    /// [`HandlerOutput`] for what `f` may return: each of its errors stops the streaming.
+    pub async fn stream_events<O, F>(mut self, mut f: F) -> Stopped<P, (), O::Value, O::Error>
     where
-        F: AsyncFnMut(Event) -> Result<StreamEvents, E>,
-        E: From<P::Error>,
+        O: HandlerOutput,
+        O::Error: From<P::Error>,
+        F: AsyncFnMut(Event) -> O,
     {
-        while let Some(event) = self.try_next().await? {
-            if let StreamEvents::Break = f(event).await? {
-                break;
-            }
-        }
+        let result = loop {
+            let event = match self.try_next().await {
+                Ok(Some(event)) => event,
+                Ok(None) => break Ok(None),
+                Err(e) => break Err(e.into()),
+            };
 
-        Ok(self)
+            match f(event).await.into_step() {
+                Ok(ControlFlow::Continue(())) => (),
+                Ok(ControlFlow::Break(result)) => break result.map(Some),
+                Err(e) => break Err(e),
+            }
+        };
+
+        self.stopped((), result)
     }
 
-    pub async fn stream_events_with_ctx_mut<E, Ctx, F>(
+    /// Like [`Self::stream_events`], with exclusive access to `ctx`
+    pub async fn stream_events_with_ctx_mut<O, Ctx, F>(
         mut self,
         mut f: F,
         mut ctx: Ctx,
-    ) -> Result<(Self, Ctx), E>
+    ) -> Stopped<P, Ctx, O::Value, O::Error>
     where
-        F: AsyncFnMut(Event, &mut Ctx) -> Result<StreamEvents, E>,
-        E: From<P::Error>,
+        O: HandlerOutput,
+        O::Error: From<P::Error>,
+        F: AsyncFnMut(Event, &mut Ctx) -> O,
     {
-        while let Some(event) = self.try_next().await? {
-            if let StreamEvents::Break = f(event, &mut ctx).await? {
-                break;
-            }
-        }
+        let result = loop {
+            let event = match self.try_next().await {
+                Ok(Some(event)) => event,
+                Ok(None) => break Ok(None),
+                Err(e) => break Err(e.into()),
+            };
 
-        Ok((self, ctx))
+            match f(event, &mut ctx).await.into_step() {
+                Ok(ControlFlow::Continue(())) => (),
+                Ok(ControlFlow::Break(result)) => break result.map(Some),
+                Err(e) => break Err(e),
+            }
+        };
+
+        self.stopped(ctx, result)
     }
 
-    pub async fn stream_events_with_ctx_cloned<E, Ctx, F>(
+    /// Like [`Self::stream_events`], with a clone of `ctx` for each event
+    pub async fn stream_events_with_ctx_cloned<O, Ctx, F>(
         mut self,
         f: F,
         ctx: Ctx,
-    ) -> Result<(Self, Ctx), E>
+    ) -> Stopped<P, Ctx, O::Value, O::Error>
     where
         Ctx: Clone,
-        F: AsyncFn(Event, Ctx) -> Result<StreamEvents, E>,
-        E: From<P::Error>,
+        O: HandlerOutput,
+        O::Error: From<P::Error>,
+        F: AsyncFn(Event, Ctx) -> O,
     {
-        while let Some(event) = self.try_next().await? {
-            if let StreamEvents::Break = f(event, ctx.clone()).await? {
-                break;
-            }
-        }
+        let result = loop {
+            let event = match self.try_next().await {
+                Ok(Some(event)) => event,
+                Ok(None) => break Ok(None),
+                Err(e) => break Err(e.into()),
+            };
 
-        Ok((self, ctx))
+            match f(event, ctx.clone()).await.into_step() {
+                Ok(ControlFlow::Continue(())) => (),
+                Ok(ControlFlow::Break(result)) => break result.map(Some),
+                Err(e) => break Err(e),
+            }
+        };
+
+        self.stopped(ctx, result)
+    }
+
+    fn stopped<Ctx, T, E>(self, ctx: Ctx, result: Result<Option<T>, E>) -> Stopped<P, Ctx, T, E> {
+        Stopped {
+            events: self,
+            ctx,
+            unprocessed: Vec::new(),
+            result,
+        }
     }
 }
 
@@ -430,12 +474,6 @@ pub enum Filter<I: IntoIterator<Item = EventKind>> {
     Accept(I),
     AcceptAll,
     AcceptAllExcept(I),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum StreamEvents {
-    Break,
-    Continue,
 }
 
 impl<P: EventParser> Stream for EventStream<P> {
