@@ -30,7 +30,7 @@ fullffi = ["ffi", "native_crypto", "cancellation", "multimedia", "xftp", "farm"]
 multimedia = ["dep:image"]
 native_crypto = ["crypto", "dep:salsa20", "dep:poly1305", "dep:subtle"]
 websocket = ["dep:simploxide-ws-core", "tokio/time"]
-xftp = ["dep:dashmap", "dep:rustc-hash"]
+xftp = ["dep:rustc-hash"]
 
 [dependencies]
 futures = { workspace = true, features = ["alloc"] }

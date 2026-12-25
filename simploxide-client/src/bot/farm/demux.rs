@@ -11,6 +11,13 @@ use std::sync::Arc;
 use super::CreateError;
 use crate::{EventParser, EventStream, id::UserId};
 
+/// The file downloads of the farm. The router completes them, so they don't depend on the streams
+#[cfg(feature = "xftp")]
+pub type Downloads = Arc<crate::xftp::XftpManager>;
+#[cfg(not(feature = "xftp"))]
+#[derive(Debug, Clone, Default)]
+pub struct Downloads {}
+
 type Suspender = UnboundedSender<Suspension>;
 type Blocker = UnboundedReceiver<Suspension>;
 pub type FxDashMap<K, V> = dashmap::DashMap<K, V, rustc_hash::FxBuildHasher>;
@@ -18,6 +25,7 @@ pub type BotMap<P> = FxDashMap<UserId, Channel<P>>;
 
 pub fn start<P: 'static + Send + EventParser>(
     map: Arc<BotMap<P>>,
+    downloads: Downloads,
     global_stream: EventStream<P>,
 ) -> (Router<P>, EventStream<P>) {
     let (sender, receiver) = mpsc::unbounded_channel();
@@ -28,7 +36,13 @@ pub fn start<P: 'static + Send + EventParser>(
         general: sender.downgrade(),
     };
 
-    tokio::spawn(Box::pin(task(map, blocker, sender, global_stream)));
+    tokio::spawn(Box::pin(task(
+        map,
+        downloads,
+        blocker,
+        sender,
+        global_stream,
+    )));
     (router, EventStream::from(receiver))
 }
 
@@ -232,6 +246,7 @@ impl<P> Drop for Claim<P> {
 
 async fn task<P: 'static + Send + EventParser>(
     map: Arc<BotMap<P>>,
+    downloads: Downloads,
     mut blocker: Blocker,
     fallback_sender: UnboundedSender<P>,
     global_stream: EventStream<P>,
@@ -249,8 +264,12 @@ async fn task<P: 'static + Send + EventParser>(
             }
 
             ev = receiver.recv() => match ev {
-                Some(ev) => if let Err(ev) = try_demux(&map, ev) {
-                    let _ = fallback_sender.send(ev);
+                Some(ev) => {
+                    observe(&downloads, &ev);
+
+                    if let Err(ev) = try_demux(&map, ev) {
+                        let _ = fallback_sender.send(ev);
+                    }
                 }
                 None => break,
             }
@@ -258,9 +277,33 @@ async fn task<P: 'static + Send + EventParser>(
     }
 
     blocker.close();
+    end(&downloads);
     map.iter_mut().for_each(|mut channel| channel.close());
     while blocker.recv().await.is_some() {}
 }
+
+/// Events that don't parse are left to the streams, which report the error
+#[cfg(feature = "xftp")]
+fn observe<P: EventParser>(downloads: &Downloads, ev: &P) {
+    if !downloads.is_idle()
+        && let Ok(kind) = ev.parse_kind()
+        && downloads.wants(kind)
+        && let Ok(event) = ev.parse_event()
+    {
+        downloads.observe(event);
+    }
+}
+
+#[cfg(not(feature = "xftp"))]
+fn observe<P>(_: &Downloads, _: &P) {}
+
+#[cfg(feature = "xftp")]
+fn end(downloads: &Downloads) {
+    downloads.end();
+}
+
+#[cfg(not(feature = "xftp"))]
+fn end(_: &Downloads) {}
 
 fn try_demux<P: 'static + Send + EventParser>(map: &Arc<BotMap<P>>, ev: P) -> Result<(), P> {
     let Ok(Some(id)) = ev.parse_user_id() else {
@@ -412,7 +455,8 @@ mod tests {
     impl Routing {
         fn start() -> Self {
             let (backend, events) = mpsc::unbounded_channel();
-            let (router, general) = start(Arc::default(), EventStream::from(events));
+            let events = EventStream::from(events);
+            let (router, general) = start(Arc::default(), Default::default(), events);
 
             Self {
                 router,

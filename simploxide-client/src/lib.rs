@@ -240,9 +240,9 @@ impl<P> EventStream<P> {
         client: C,
     ) -> (xftp::XftpClient<C>, Self) {
         let xftp_client = xftp::XftpClient::from(client);
-        let hook = xftp_client.manager();
+        let hook = xftp::XftpHook::new(xftp_client.manager());
 
-        self.add_hook(hook);
+        self.add_hook(Arc::new(hook));
 
         (xftp_client, self)
     }
@@ -518,7 +518,13 @@ impl<P: EventParser> Stream for EventStream<P> {
                         Err(e) => break Poll::Ready(Some(Err(e))),
                     }
                 }
-                Poll::Ready(None) => break Poll::Ready(None),
+                Poll::Ready(None) => {
+                    for hook in &self.hooks {
+                        hook.on_end();
+                    }
+
+                    break Poll::Ready(None);
+                }
                 Poll::Pending => break Poll::Pending,
             }
         }
@@ -567,6 +573,10 @@ pub trait Hook: 'static + Send + Sync {
     /// Hooks must not block the event stream; this method should be a cheap synchronous call.
     /// Delegate heavy work to another thread or spawn async tasks internally.
     fn intercept_event(&self, event: Event);
+
+    /// Called when the stream has ended, so that no more events will be intercepted. It may be
+    /// called more than once. A stream also drops its hooks when it is dropped
+    fn on_end(&self) {}
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

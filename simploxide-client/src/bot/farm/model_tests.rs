@@ -152,6 +152,11 @@ impl State {
             return Ok(json!({ "result": { "type": "cmdOk" } }));
         }
 
+        #[cfg(feature = "xftp")]
+        if cmd.starts_with("/freceive ") {
+            return Ok(crate::xftp::fixtures::response(cmd, self.active_id));
+        }
+
         if id_at(1) != self.active_id {
             self.misdirected.push(cmd.to_owned());
         }
@@ -463,4 +468,98 @@ async fn random_operations_on_many_threads_keep_the_farm_consistent() {
 #[ignore = "Runs for 20 seconds"]
 async fn random_operations_on_one_thread_keep_the_farm_consistent() {
     assert_random_operations_keep_the_farm_consistent().await;
+}
+
+#[cfg(feature = "xftp")]
+mod downloads {
+    use std::future::IntoFuture as _;
+
+    use super::*;
+    use crate::xftp::{DownloadError, fixtures::file_complete};
+
+    const FILE: i64 = 7;
+    const QUIET: Duration = Duration::from_millis(100);
+
+    struct Session {
+        backend: UnboundedSender<Event>,
+        farm: RunningFarm<Simplex, Event>,
+        /// Kept so that the farm has somewhere to send general events to
+        _general: EventStream<Event>,
+    }
+
+    impl Session {
+        async fn start() -> Self {
+            let (backend, events) = mpsc::unbounded_channel();
+            let farm = BotFarm::init("Farm", Simplex::new(), EventStream::from(events));
+            let (farm, general) = farm.await.unwrap().run();
+
+            Self {
+                backend,
+                farm,
+                _general: general,
+            }
+        }
+
+        async fn bot(&self) -> (FarmBot<Simplex>, EventStream<Event>) {
+            self.farm.create_bot(BotSettings::new("Bot")).await.unwrap()
+        }
+    }
+
+    /// Starts a download that then waits for its events
+    macro_rules! pending_download {
+        ($bot:ident) => {{
+            let mut download = $bot
+                .download_file(crate::id::FileId::from_raw(FILE))
+                .into_future();
+            assert!(
+                tokio::time::timeout(QUIET, &mut download).await.is_err(),
+                "The download doesn't wait"
+            );
+            download
+        }};
+    }
+
+    #[tokio::test]
+    async fn a_download_completes_after_the_stream_of_its_bot_was_dropped() {
+        let session = Session::start().await;
+        let (bot, events) = session.bot().await;
+        let download = pending_download!(bot);
+
+        drop(events);
+        let done = file_complete(bot.user_id().raw(), FILE);
+        session.backend.send(done).unwrap();
+
+        let result = tokio::time::timeout(DEADLINE, download).await;
+        assert!(result.expect("The download hangs").is_ok());
+    }
+
+    #[tokio::test]
+    async fn downloads_fail_when_the_farm_deletes_their_user() {
+        let session = Session::start().await;
+        let (bot, _events) = session.bot().await;
+        let download = pending_download!(bot);
+
+        session.farm.delete(bot.user_id()).await.unwrap();
+
+        let result = tokio::time::timeout(DEADLINE, download).await;
+        assert!(matches!(
+            result.expect("The download hangs"),
+            Err(DownloadError::EventsEnded(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn downloads_fail_when_the_backend_is_gone() {
+        let session = Session::start().await;
+        let (bot, _events) = session.bot().await;
+        let download = pending_download!(bot);
+
+        drop(session.backend);
+
+        let result = tokio::time::timeout(DEADLINE, download).await;
+        assert!(matches!(
+            result.expect("The download hangs"),
+            Err(DownloadError::EventsEnded(_))
+        ));
+    }
 }

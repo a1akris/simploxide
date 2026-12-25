@@ -313,8 +313,9 @@ impl<C: ClientApi, P: EventParser> BotFarm<Init<C, P>> {
     ///
     /// Handle events or [discard](EventStream::discard) the returned event stream to avoid memory leaks.
     ///
-    /// With the `xftp` feature, file downloads of ghosts complete only while this stream is being
-    /// polled. Don't discard it if your ghosts download files.
+    /// With the `xftp` feature the farm completes file downloads itself, whether this stream or
+    /// the stream of a bot is polled, dropped, or neither. A download fails when the user is
+    /// deleted or the events of the backend end.
     ///
     /// A user that wasn't prepared is a ghost: its events go to this stream until it is promoted,
     /// for example by [`get_or_create_bot`](BotFarm::get_or_create_bot). If the stream is discarded,
@@ -331,12 +332,11 @@ impl<C: ClientApi, P: EventParser> BotFarm<Init<C, P>> {
         mux::start(self.state.client, rx, farm_user);
 
         let bots = Arc::new(self.state.bots);
-        let (router, mut unmuxed_events) = demux::start(bots.clone(), self.state.events);
+        let downloads = demux::Downloads::default();
+        let (router, mut unmuxed_events) =
+            demux::start(bots.clone(), downloads.clone(), self.state.events);
 
         unmuxed_events.exclude_user(self.state.farm_id);
-
-        #[cfg(feature = "xftp")]
-        let (xftp_client, unmuxed_events) = unmuxed_events.hook_xftp(delegate_client.clone());
 
         let state = Running {
             farm_name: self.state.farm_name,
@@ -346,7 +346,7 @@ impl<C: ClientApi, P: EventParser> BotFarm<Init<C, P>> {
             creation: Arc::default(),
             profile_locks: Arc::default(),
             #[cfg(feature = "xftp")]
-            xftp: xftp_client.manager(),
+            xftp: downloads,
         };
 
         (BotFarm { state }, unmuxed_events)
@@ -511,10 +511,6 @@ where
     /// ghost share the underlying command channel and with the `xftp` feature enabled the same
     /// download table, so concurrent `download_file` calls on different handles will work
     /// correctly.
-    ///
-    /// Downloads of ghosts complete only while the general stream returned by
-    /// [`run`](crate::bot::BotFarm::run) is being polled, or, after a [promotion](Self::promote),
-    /// the stream of the bot.
     pub fn ghost(&self, user_id: impl Into<UserId>) -> Option<FarmGhost<C>> {
         let user_id = user_id.into();
         let was_ghost = self.state.bots.get(&user_id)?.was_ghost();
@@ -953,20 +949,13 @@ where
         receiver: UnboundedReceiver<P>,
     ) -> (FarmBot<C>, EventStream<P>) {
         let bot_client = self.state.client.delegate_to(user_id);
-        let stream = EventStream::from(receiver);
 
-        // One download table for all handles, so downloads of ghosts survive their promotion
         #[cfg(feature = "xftp")]
-        let (bot_client, stream) = {
-            let mut stream = stream;
-            stream.add_hook(self.state.xftp.clone());
-            let client = crate::xftp::XftpClient::new(bot_client, self.state.xftp.clone());
-            (client, stream)
-        };
+        let bot_client = crate::xftp::XftpClient::new(bot_client, self.state.xftp.clone());
 
         (
             Bot::new(bot_client, user_id, self.profile_lock(user_id)),
-            stream,
+            EventStream::from(receiver),
         )
     }
 
@@ -987,6 +976,8 @@ where
     fn forget(&self, user_id: UserId) {
         self.state.bots.remove(&user_id);
         self.state.profile_locks.remove(&user_id);
+        #[cfg(feature = "xftp")]
+        self.state.xftp.user_deleted(user_id.raw());
     }
 }
 

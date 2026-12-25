@@ -1,9 +1,17 @@
 //! Tests that use the public SimpleX servers
 
+#[cfg(feature = "xftp")]
+use simploxide_api_types::CIDeleteMode;
+
 use super::*;
 use crate::{
     events::{ContactConnected, EventData, NewChatItems, ReceivedContactRequest},
     ext::FilterChatItems as _,
+};
+#[cfg(feature = "xftp")]
+use crate::{
+    id::{ContactId, FileId, MessageId},
+    xftp::DownloadError,
 };
 
 /// The next event of this type. Drops the others
@@ -287,6 +295,215 @@ async fn an_address_is_not_published_before_auto_accept_is_on<B: Backend>() {
     bot.delete_address().await.unwrap();
 }
 
+/// Big enough that its upload is still running when the message arrives
+#[cfg(feature = "xftp")]
+const BIG_FILE: usize = 16 << 20;
+#[cfg(feature = "xftp")]
+const SMALL_FILE: usize = 256 << 10;
+
+#[cfg(feature = "xftp")]
+struct Transfer<B: Backend> {
+    farm: RunningFarm<B::Client, B::Event>,
+    sender: FarmBot<B::Client>,
+    receiver: FarmBot<B::Client>,
+    sender_events: EventStream<B::Event>,
+    receiver_events: EventStream<B::Event>,
+    /// The receiver as the sender knows it, and the other way round
+    to_receiver: ContactId,
+    to_sender: ContactId,
+    /// The message with the file, on the side of the sender and of the receiver
+    sent: MessageId,
+    received: MessageId,
+    file: FileId,
+    target: std::path::PathBuf,
+}
+
+/// Connects two bots, and sends a file of `size` bytes from one to the other without accepting it
+#[cfg(feature = "xftp")]
+async fn offer_file<B: Backend>(name: &str, size: usize) -> Transfer<B> {
+    let (client, events) = new_instance::<B>(name, FARM).await;
+    let dir = std::env::current_dir()
+        .unwrap()
+        .join(database_dir::<B>(name));
+    let source = dir.join("source");
+    std::fs::write(&source, vec![7; size]).unwrap();
+
+    let mut farm = BotFarm::init(FARM, client, events).await.unwrap();
+    let sender = BotSettings::new("Alice").auto_accept();
+    let sender = farm.prepare_bot(sender).await.unwrap();
+    let receiver = farm.prepare_bot(BotSettings::new("Bob")).await.unwrap();
+    let farm = run(farm);
+    let (sender, mut sender_events) = farm.take_bot(sender);
+    let (receiver, mut receiver_events) = farm.take_bot(receiver);
+
+    let address = sender.address().await.unwrap();
+    receiver.initiate_connection(address).await.unwrap();
+    let (to_sender, to_receiver) = tokio::join!(
+        next::<ContactConnected, _>(&mut receiver_events),
+        next::<ContactConnected, _>(&mut sender_events),
+    );
+    let to_sender = ContactId::from(&to_sender.contact);
+    let to_receiver = ContactId::from(&to_receiver.contact);
+
+    let message = crate::messages::File::new(&source);
+    let sent = sender.send_msg(to_receiver, message).await.unwrap();
+    let sent = MessageId::from(&sent.chat_items[0].chat_item.meta);
+
+    let (received, file) = loop {
+        let messages: Arc<NewChatItems> = next(&mut receiver_events).await;
+        let found = messages.chat_items.iter().find_map(|item| {
+            let file = item.chat_item.file.as_ref()?;
+            Some((
+                MessageId::from(&item.chat_item.meta),
+                FileId::from_raw(file.file_id),
+            ))
+        });
+
+        if let Some(found) = found {
+            break found;
+        }
+    };
+
+    Transfer {
+        farm,
+        sender,
+        receiver,
+        sender_events,
+        receiver_events,
+        to_receiver,
+        to_sender,
+        sent,
+        received,
+        file,
+        // SimpleX moves a received file out of the temporary directory, and can't move it to
+        // another filesystem
+        target: std::env::temp_dir().join(format!(
+            "simploxide_{name}_{}_{}",
+            B::NAME,
+            std::process::id()
+        )),
+    }
+}
+
+/// Reads a stream in the background, so that its hooks run
+#[cfg(feature = "xftp")]
+fn drain<P>(mut stream: EventStream<P>) -> tokio::task::JoinHandle<()>
+where
+    P: 'static + Send + EventParser,
+{
+    use futures::TryStreamExt as _;
+
+    tokio::spawn(async move { while let Ok(Some(_)) = stream.try_next().await {} })
+}
+
+/// Accepts the file and starts waiting for it
+#[cfg(feature = "xftp")]
+macro_rules! accepted_download {
+    ($transfer:ident) => {{
+        let mut download = $transfer
+            .receiver
+            .download_file($transfer.file)
+            .file_path(&$transfer.target)
+            .into_future();
+        let early = tokio::time::timeout(ACCEPTANCE, &mut download).await;
+        assert!(early.is_err(), "The download finished too early");
+        download
+    }};
+}
+
+/// Enough for SimpleX to accept a file, and too little to transfer a big one
+#[cfg(feature = "xftp")]
+const ACCEPTANCE: Duration = Duration::from_millis(500);
+
+#[cfg(feature = "xftp")]
+async fn a_download_completes_after_its_bot_dropped_the_stream<B: Backend>() {
+    let transfer = offer_file::<B>("network_dropped_stream", SMALL_FILE).await;
+    let _sender_events = drain(transfer.sender_events);
+    drop(transfer.receiver_events);
+
+    let download = transfer
+        .receiver
+        .download_file(transfer.file)
+        .file_path(&transfer.target)
+        .into_future();
+    let result = tokio::time::timeout(DEADLINE, download).await;
+
+    assert!(result.expect("The download hangs").is_ok());
+    let users = [transfer.sender.user_id(), transfer.receiver.user_id()];
+    clean_up(&transfer.farm, &users).await;
+    let _ = std::fs::remove_file(&transfer.target);
+}
+
+#[cfg(feature = "xftp")]
+async fn a_download_fails_when_the_sender_deletes_the_message<B: Backend>() {
+    let transfer = offer_file::<B>("network_deleted_by_sender", BIG_FILE).await;
+    let _sender_events = drain(transfer.sender_events);
+    let _receiver_events = drain(transfer.receiver_events);
+    let download = accepted_download!(transfer);
+
+    let deleted = transfer
+        .sender
+        .delete_msg(transfer.to_receiver, transfer.sent, CIDeleteMode::Broadcast)
+        .await;
+    deleted.unwrap();
+    let result = tokio::time::timeout(DEADLINE, download).await;
+
+    assert!(matches!(
+        result.expect("The download hangs"),
+        Err(DownloadError::Deleted(_))
+    ));
+    let users = [transfer.sender.user_id(), transfer.receiver.user_id()];
+    clean_up(&transfer.farm, &users).await;
+    let _ = std::fs::remove_file(&transfer.target);
+}
+
+#[cfg(feature = "xftp")]
+async fn a_download_fails_when_the_receiver_deletes_the_message<B: Backend>() {
+    let transfer = offer_file::<B>("network_deleted_by_receiver", BIG_FILE).await;
+    let _sender_events = drain(transfer.sender_events);
+    let _receiver_events = drain(transfer.receiver_events);
+    let download = accepted_download!(transfer);
+
+    let deleted = transfer
+        .receiver
+        .delete_msg(
+            transfer.to_sender,
+            transfer.received,
+            CIDeleteMode::Internal,
+        )
+        .await;
+    deleted.unwrap();
+    let result = tokio::time::timeout(DEADLINE, download).await;
+
+    assert!(matches!(
+        result.expect("The download hangs"),
+        Err(DownloadError::Deleted(_))
+    ));
+    let users = [transfer.sender.user_id(), transfer.receiver.user_id()];
+    clean_up(&transfer.farm, &users).await;
+    let _ = std::fs::remove_file(&transfer.target);
+}
+
+#[cfg(feature = "xftp")]
+async fn a_cancelled_download_fails_on_a_real_instance<B: Backend>() {
+    let transfer = offer_file::<B>("network_cancelled", BIG_FILE).await;
+    let _sender_events = drain(transfer.sender_events);
+    let _receiver_events = drain(transfer.receiver_events);
+    let download = accepted_download!(transfer);
+
+    let cancelled = transfer.receiver.client().cancel_file(transfer.file.raw());
+    cancelled.await.unwrap();
+    let result = tokio::time::timeout(DEADLINE, download).await;
+
+    assert!(matches!(
+        result.expect("The download hangs"),
+        Err(DownloadError::Cancelled(_))
+    ));
+    let users = [transfer.sender.user_id(), transfer.receiver.user_id()];
+    clean_up(&transfer.farm, &users).await;
+    let _ = std::fs::remove_file(&transfer.target);
+}
+
 macro_rules! network_tests {
     ($backend:ident, $attributes:tt) => {
         real_test! { $attributes $backend messages_arrive_before_and_after_a_promotion }
@@ -309,6 +526,14 @@ macro_rules! network_tests {
             $attributes $backend a_launch_that_failed_at_any_step_is_completed_by_the_next_one
         }
         real_test! { $attributes $backend an_address_is_not_published_before_auto_accept_is_on }
+        #[cfg(feature = "xftp")]
+        real_test! { $attributes $backend a_download_completes_after_its_bot_dropped_the_stream }
+        #[cfg(feature = "xftp")]
+        real_test! { $attributes $backend a_download_fails_when_the_sender_deletes_the_message }
+        #[cfg(feature = "xftp")]
+        real_test! { $attributes $backend a_download_fails_when_the_receiver_deletes_the_message }
+        #[cfg(feature = "xftp")]
+        real_test! { $attributes $backend a_cancelled_download_fails_on_a_real_instance }
     };
 }
 
