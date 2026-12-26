@@ -239,10 +239,10 @@ impl<P> EventStream<P> {
         mut self,
         client: C,
     ) -> (xftp::XftpClient<C>, Self) {
-        let xftp_client = xftp::XftpClient::from(client);
-        let hook = xftp::XftpHook::new(xftp_client.manager());
+        let downloads = Arc::<xftp::XftpManager>::default();
+        let xftp_client = xftp::XftpClient::new(client, Arc::clone(&downloads));
 
-        self.add_hook(Arc::new(hook));
+        self.add_hook(Arc::new(xftp::XftpHook::new(downloads)));
 
         (xftp_client, self)
     }
@@ -252,7 +252,7 @@ impl<P> EventStream<P> {
     /// See [`remote::CtrlHandle`]
     pub fn hook_remote_control(mut self) -> (Arc<remote::CtrlHandle>, Self) {
         let handle = Arc::new(remote::CtrlHandle::new());
-        self.add_hook(handle.clone());
+        self.add_hook(Arc::new(remote::CtrlHook::new(handle.clone())));
 
         (handle, self)
     }

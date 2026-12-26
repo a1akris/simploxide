@@ -64,8 +64,8 @@ pub trait XftpExt: ClientApi {
 }
 
 /// A [`ClientApi`] wrapper that intercepts file-result events and routes them to the
-/// corresponding [`DownloadFileBuilder`] futures. Should be constructed by
-/// [`EventStream::hook_xftp`](crate::EventStream::hook_xftp) to work correctly.
+/// corresponding [`DownloadFileBuilder`] futures. Constructed by
+/// [`EventStream::hook_xftp`](crate::EventStream::hook_xftp), which hands the events to it.
 #[derive(Clone)]
 pub struct XftpClient<C> {
     client: C,
@@ -73,8 +73,8 @@ pub struct XftpClient<C> {
 }
 
 impl<C> XftpClient<C> {
-    pub(crate) fn manager(&self) -> Arc<XftpManager> {
-        self.xftp.clone()
+    pub(crate) fn new(client: C, xftp: Arc<XftpManager>) -> Self {
+        Self { client, xftp }
     }
 }
 
@@ -101,13 +101,6 @@ impl XftpClient<crate::ffi::Client> {
 
     pub fn disconnect(self) -> impl Future<Output = ()> {
         self.client.disconnect()
-    }
-}
-
-#[cfg(feature = "farm")]
-impl<C> XftpClient<C> {
-    pub(crate) fn new(client: C, xftp: Arc<XftpManager>) -> Self {
-        Self { client, xftp }
     }
 }
 
@@ -170,15 +163,6 @@ impl<C: ClientApi> ClientApi for XftpClient<C> {
         self.xftp.user_deleted(user_id);
 
         Ok(response)
-    }
-}
-
-impl<C: ClientApi> From<C> for XftpClient<C> {
-    fn from(client: C) -> Self {
-        Self {
-            client,
-            xftp: Arc::new(XftpManager::default()),
-        }
     }
 }
 
