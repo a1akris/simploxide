@@ -2882,7 +2882,8 @@ impl CommandSyntax for ChatDeleteMode {
                     buf.push_str(" notify=off");
                 }
             }
-            Self::Messages | Self::Undocumented(_) => {}
+            Self::Messages => buf.push_str("messages"),
+            Self::Undocumented(_) => {}
         }
     }
 }

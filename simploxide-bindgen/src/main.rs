@@ -4,7 +4,9 @@ use std::{collections::btree_map::Entry, io::Write as _};
 
 use convert_case::{Case, Casing};
 use simploxide_bindgen::{
-    commands::{self, CommandFmt, CommandResponse, CommandResponseTraitMethod, ResponseFmt},
+    commands::{
+        self, CommandFmt, CommandKindFmt, CommandResponse, CommandResponseTraitMethod, ResponseFmt,
+    },
     events,
     syntax::Interpretable,
     types::{
@@ -274,6 +276,8 @@ fn generate_commands(commands_md: &str) -> Result<(), Box<dyn Error>> {
         )],
     );
 
+    let mut all_commands: Vec<RecordType> = Vec::new();
+
     for command_response in commands::parse(commands_md) {
         // ========== Process command ==============
         let CommandResponse {
@@ -324,7 +328,10 @@ fn generate_commands(commands_md: &str) -> Result<(), Box<dyn Error>> {
         // ========== Process trait method ==============
         let method = CommandResponseTraitMethod::new(&command, &response, &shapes);
         writeln!(client_api_rs, "{method}\n")?;
+        all_commands.push(command);
     }
+
+    writeln!(commands_rs, "{}", CommandKindFmt::new(&all_commands)?)?;
 
     // ========== Process chat cmd error==============
     let mut error_response =
@@ -421,7 +428,8 @@ impl CommandSyntax for ChatDeleteMode {
                     buf.push_str(" notify=off");
                 }
             }
-            Self::Messages | Self::Undocumented(_) => {}
+            Self::Messages => buf.push_str("messages"),
+            Self::Undocumented(_) => {}
         }
     }
 }

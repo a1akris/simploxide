@@ -3424,3 +3424,441 @@ impl CommandSyntax for VerifyRemoteCtrlSession {
         write!(buf, "{}", self.session_code).unwrap();
     }
 }
+
+/// The kind of a command string
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CommandKind {
+    /// [`ApiCreateMyAddress`]
+    ApiCreateMyAddress,
+    /// [`ApiDeleteMyAddress`]
+    ApiDeleteMyAddress,
+    /// [`ApiShowMyAddress`]
+    ApiShowMyAddress,
+    /// [`ApiSetProfileAddress`]
+    ApiSetProfileAddress,
+    /// [`ApiSetUserDomain`]
+    ApiSetUserDomain,
+    /// [`ApiSetAddressSettings`]
+    ApiSetAddressSettings,
+    /// [`ApiSendMessages`]
+    ApiSendMessages,
+    /// [`ApiUpdateChatItem`]
+    ApiUpdateChatItem,
+    /// [`ApiDeleteChatItem`]
+    ApiDeleteChatItem,
+    /// [`ApiDeleteMemberChatItem`]
+    ApiDeleteMemberChatItem,
+    /// [`ApiChatItemReaction`]
+    ApiChatItemReaction,
+    /// [`ApiShareMyAddress`]
+    ApiShareMyAddress,
+    /// [`ApiShareChatMsgContent`]
+    ApiShareChatMsgContent,
+    /// [`ReceiveFile`]
+    ReceiveFile,
+    /// [`CancelFile`]
+    CancelFile,
+    /// [`ApiAddMember`]
+    ApiAddMember,
+    /// [`ApiAddMemberViaGroup`]
+    ApiAddMemberViaGroup,
+    /// [`ApiJoinGroup`]
+    ApiJoinGroup,
+    /// [`ApiAcceptMember`]
+    ApiAcceptMember,
+    /// [`ApiMembersRole`]
+    ApiMembersRole,
+    /// [`ApiBlockMembersForAll`]
+    ApiBlockMembersForAll,
+    /// [`ApiRemoveMembers`]
+    ApiRemoveMembers,
+    /// [`ApiLeaveGroup`]
+    ApiLeaveGroup,
+    /// [`ApiListMembers`]
+    ApiListMembers,
+    /// [`ApiCreateMemberContact`]
+    ApiCreateMemberContact,
+    /// [`ApiSendMemberContactInvitation`]
+    ApiSendMemberContactInvitation,
+    /// [`ApiNewGroup`]
+    ApiNewGroup,
+    /// [`ApiNewPublicGroup`]
+    ApiNewPublicGroup,
+    /// [`ApiGetGroupRelays`]
+    ApiGetGroupRelays,
+    /// [`ApiAddGroupRelays`]
+    ApiAddGroupRelays,
+    /// [`ApiAllowRelayGroup`]
+    ApiAllowRelayGroup,
+    /// [`ApiUpdateGroupProfile`]
+    ApiUpdateGroupProfile,
+    /// [`ApiVerifyGroupDomain`]
+    ApiVerifyGroupDomain,
+    /// [`ApiCreateGroupLink`]
+    ApiCreateGroupLink,
+    /// [`ApiGroupLinkMemberRole`]
+    ApiGroupLinkMemberRole,
+    /// [`ApiDeleteGroupLink`]
+    ApiDeleteGroupLink,
+    /// [`ApiGetGroupLink`]
+    ApiGetGroupLink,
+    /// [`ApiAddContact`]
+    ApiAddContact,
+    /// [`ApiConnectPlan`]
+    ApiConnectPlan,
+    /// [`ApiConnect`]
+    ApiConnect,
+    /// [`Connect`]
+    Connect,
+    /// [`ApiPrepareContact`]
+    ApiPrepareContact,
+    /// [`ApiPrepareGroup`]
+    ApiPrepareGroup,
+    /// [`ApiConnectPreparedContact`]
+    ApiConnectPreparedContact,
+    /// [`ApiConnectPreparedGroup`]
+    ApiConnectPreparedGroup,
+    /// [`ApiConnectContactViaAddress`]
+    ApiConnectContactViaAddress,
+    /// [`ApiAcceptContact`]
+    ApiAcceptContact,
+    /// [`ApiRejectContact`]
+    ApiRejectContact,
+    /// [`ApiListContacts`]
+    ApiListContacts,
+    /// [`ApiListGroups`]
+    ApiListGroups,
+    /// [`ApiGetChats`]
+    ApiGetChats,
+    /// [`ApiGetChat`]
+    ApiGetChat,
+    /// [`ApiChatItemsRead`]
+    ApiChatItemsRead,
+    /// [`ApiContactInfo`]
+    ApiContactInfo,
+    /// [`ApiGetChatItemInfo`]
+    ApiGetChatItemInfo,
+    /// [`ApiDeleteChat`]
+    ApiDeleteChat,
+    /// [`ApiSetGroupCustomData`]
+    ApiSetGroupCustomData,
+    /// [`ApiSetContactCustomData`]
+    ApiSetContactCustomData,
+    /// [`ApiSetUserAutoAcceptMemberContacts`]
+    ApiSetUserAutoAcceptMemberContacts,
+    /// [`ApiSetUserAutoAcceptGroupInvitations`]
+    ApiSetUserAutoAcceptGroupInvitations,
+    /// [`ShowActiveUser`]
+    ShowActiveUser,
+    /// [`CreateActiveUser`]
+    CreateActiveUser,
+    /// [`ListUsers`]
+    ListUsers,
+    /// [`ApiSetActiveUser`]
+    ApiSetActiveUser,
+    /// [`ApiDeleteUser`]
+    ApiDeleteUser,
+    /// [`ApiUpdateProfile`]
+    ApiUpdateProfile,
+    /// [`ApiSetContactPrefs`]
+    ApiSetContactPrefs,
+    /// [`ApiSendServiceResponse`]
+    ApiSendServiceResponse,
+    /// [`StartChat`]
+    StartChat,
+    /// [`ApiStopChat`]
+    ApiStopChat,
+    /// [`ApiGetNetworkConfig`]
+    ApiGetNetworkConfig,
+    /// [`ApiSetNetworkConfig`]
+    ApiSetNetworkConfig,
+    /// [`ApiGetUserServers`]
+    ApiGetUserServers,
+    /// [`ConnectRemoteCtrl`]
+    ConnectRemoteCtrl,
+    /// [`VerifyRemoteCtrlSession`]
+    VerifyRemoteCtrlSession,
+}
+
+impl CommandKind {
+    /// Recognises a command string by its head. The arguments are not validated.
+    pub fn of(cmd: &str) -> Option<Self> {
+        Self::split_head(cmd).map(|(kind, _)| kind)
+    }
+
+    /// Reads the user id of a command string. Returns `None` if the command doesn't take one.
+    pub fn user_id(cmd: &str) -> Option<i64> {
+        let (kind, args) = Self::split_head(cmd)?;
+        match kind {
+            Self::ApiCreateMyAddress
+            | Self::ApiDeleteMyAddress
+            | Self::ApiShowMyAddress
+            | Self::ApiSetProfileAddress
+            | Self::ApiSetUserDomain
+            | Self::ApiSetAddressSettings
+            | Self::ApiNewGroup
+            | Self::ApiNewPublicGroup
+            | Self::ApiAddContact
+            | Self::ApiConnectPlan
+            | Self::ApiConnect
+            | Self::ApiPrepareContact
+            | Self::ApiPrepareGroup
+            | Self::ApiConnectContactViaAddress
+            | Self::ApiListContacts
+            | Self::ApiListGroups
+            | Self::ApiGetChats
+            | Self::ApiSetUserAutoAcceptMemberContacts
+            | Self::ApiSetUserAutoAcceptGroupInvitations
+            | Self::ApiSetActiveUser
+            | Self::ApiDeleteUser
+            | Self::ApiUpdateProfile
+            | Self::ApiSendServiceResponse
+            | Self::ApiGetUserServers => args.trim_end().split(' ').next()?.parse().ok(),
+            _ => None,
+        }
+    }
+
+    fn split_head(cmd: &str) -> Option<(Self, &str)> {
+        if let Some(args) = cmd.strip_prefix("/_set accept group invitations ") {
+            return Some((Self::ApiSetUserAutoAcceptGroupInvitations, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_set accept member contacts ") {
+            return Some((Self::ApiSetUserAutoAcceptMemberContacts, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_create member contact #") {
+            return Some((Self::ApiCreateMemberContact, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_invite member contact @") {
+            return Some((Self::ApiSendMemberContactInvitation, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_delete member item #") {
+            return Some((Self::ApiDeleteMemberChatItem, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_share chat content ") {
+            return Some((Self::ApiShareChatMsgContent, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/verify remote ctrl ") {
+            return Some((Self::VerifyRemoteCtrlSession, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_address_settings ") {
+            return Some((Self::ApiSetAddressSettings, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_connect contact @") {
+            return Some((Self::ApiConnectPreparedContact, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_service_response ") {
+            return Some((Self::ApiSendServiceResponse, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_connect contact ") {
+            return Some((Self::ApiConnectContactViaAddress, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_prepare contact ") {
+            return Some((Self::ApiPrepareContact, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_profile_address ") {
+            return Some((Self::ApiSetProfileAddress, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_read chat items ") {
+            return Some((Self::ApiChatItemsRead, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_accept member #") {
+            return Some((Self::ApiAcceptMember, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_connect group #") {
+            return Some((Self::ApiConnectPreparedGroup, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_delete_address ") {
+            return Some((Self::ApiDeleteMyAddress, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_group_profile #") {
+            return Some((Self::ApiUpdateGroupProfile, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_set link role #") {
+            return Some((Self::ApiGroupLinkMemberRole, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_verify domain #") {
+            return Some((Self::ApiVerifyGroupDomain, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_get item info ") {
+            return Some((Self::ApiGetChatItemInfo, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_prepare group ") {
+            return Some((Self::ApiPrepareGroup, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_share address ") {
+            return Some((Self::ApiShareMyAddress, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_connect plan ") {
+            return Some((Self::ApiConnectPlan, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_create link #") {
+            return Some((Self::ApiCreateGroupLink, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_delete link #") {
+            return Some((Self::ApiDeleteGroupLink, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_member role #") {
+            return Some((Self::ApiMembersRole, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_public group ") {
+            return Some((Self::ApiNewPublicGroup, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_relay allow #") {
+            return Some((Self::ApiAllowRelayGroup, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_show_address ") {
+            return Some((Self::ApiShowMyAddress, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_add relays #") {
+            return Some((Self::ApiAddGroupRelays, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_create user ") {
+            return Some((Self::CreateActiveUser, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_delete item ") {
+            return Some((Self::ApiDeleteChatItem, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_delete user ") {
+            return Some((Self::ApiDeleteUser, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_get relays #") {
+            return Some((Self::ApiGetGroupRelays, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_set custom #") {
+            return Some((Self::ApiSetGroupCustomData, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_set custom @") {
+            return Some((Self::ApiSetContactCustomData, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_update item ") {
+            return Some((Self::ApiUpdateChatItem, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_set domain ") {
+            return Some((Self::ApiSetUserDomain, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_set prefs @") {
+            return Some((Self::ApiSetContactPrefs, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_start main=") {
+            return Some((Self::StartChat, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_get chats ") {
+            return Some((Self::ApiGetChats, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_get link #") {
+            return Some((Self::ApiGetGroupLink, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_contacts ") {
+            return Some((Self::ApiListContacts, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_get chat ") {
+            return Some((Self::ApiGetChat, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_members #") {
+            return Some((Self::ApiListMembers, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_reaction ") {
+            return Some((Self::ApiChatItemReaction, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_address ") {
+            return Some((Self::ApiCreateMyAddress, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_connect ") {
+            let kind = if args
+                .split_whitespace()
+                .skip(1)
+                .any(|arg| !arg.starts_with("incognito="))
+            {
+                Self::ApiConnect
+            } else {
+                Self::ApiAddContact
+            };
+            return Some((kind, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_network ") {
+            return Some((Self::ApiSetNetworkConfig, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_profile ") {
+            return Some((Self::ApiUpdateProfile, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_remove #") {
+            return Some((Self::ApiRemoveMembers, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_servers ") {
+            return Some((Self::ApiGetUserServers, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/freceive ") {
+            return Some((Self::ReceiveFile, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_accept ") {
+            return Some((Self::ApiAcceptContact, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_block #") {
+            return Some((Self::ApiBlockMembersForAll, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_delete ") {
+            return Some((Self::ApiDeleteChat, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_groups ") {
+            return Some((Self::ApiListGroups, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_leave #") {
+            return Some((Self::ApiLeaveGroup, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_reject ") {
+            return Some((Self::ApiRejectContact, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/fcancel ") {
+            return Some((Self::CancelFile, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_group ") {
+            return Some((Self::ApiNewGroup, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_info @") {
+            return Some((Self::ApiContactInfo, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_join #") {
+            return Some((Self::ApiJoinGroup, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/connect")
+            && (args.is_empty() || args.starts_with(' '))
+        {
+            return Some((Self::Connect, args));
+        }
+        if cmd == "/network" {
+            return Some((Self::ApiGetNetworkConfig, ""));
+        }
+        if let Some(args) = cmd.strip_prefix("/_add #") {
+            let kind = if args
+                .split(' ')
+                .nth(1)
+                .is_some_and(|arg| arg.starts_with('#'))
+            {
+                Self::ApiAddMemberViaGroup
+            } else {
+                Self::ApiAddMember
+            };
+            return Some((kind, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_send ") {
+            return Some((Self::ApiSendMessages, args));
+        }
+        if let Some(args) = cmd.strip_prefix("/_user ") {
+            return Some((Self::ApiSetActiveUser, args));
+        }
+        if cmd == "/_stop" {
+            return Some((Self::ApiStopChat, ""));
+        }
+        if cmd == "/users" {
+            return Some((Self::ListUsers, ""));
+        }
+        if let Some(args) = cmd.strip_prefix("/crc ") {
+            return Some((Self::ConnectRemoteCtrl, args));
+        }
+        if cmd == "/user" {
+            return Some((Self::ShowActiveUser, ""));
+        }
+        None
+    }
+}

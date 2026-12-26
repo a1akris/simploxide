@@ -1,9 +1,11 @@
 //! Turns COMMANDS.md file into na Iterator of [`crate::commands::CommandResponse`].
 
 use convert_case::{Case, Casing as _};
+use std::collections::BTreeMap;
 
 use crate::{
     parse_utils,
+    syntax::{SyntaxElement, lex},
     types::{
         DiscriminatedUnionType, RecordType, TopLevelDocs,
         discriminated_union_type::DiscriminatedUnionVariant,
@@ -304,6 +306,91 @@ impl std::fmt::Display for ResponseFmt<'_> {
     }
 }
 
+/// Generates the `CommandKind` enum that recognises command strings by the literal heads of their
+/// syntaxes
+pub struct CommandKindFmt<'a> {
+    /// In the order of declaration
+    commands: Vec<CommandHead<'a>>,
+    /// The longest head goes first
+    matchers: Vec<Matcher<'a>>,
+}
+
+impl<'a> CommandKindFmt<'a> {
+    /// Fails on syntaxes that the generated code wouldn't recognise correctly
+    pub fn new(commands: &'a [RecordType]) -> Result<Self, String> {
+        let commands = commands
+            .iter()
+            .map(CommandHead::new)
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut by_head: BTreeMap<&str, Vec<&CommandHead<'a>>> = BTreeMap::new();
+        for command in &commands {
+            by_head.entry(&command.head).or_default().push(command);
+        }
+
+        let mut matchers = by_head
+            .into_values()
+            .map(|sharing| Matcher::new(&sharing))
+            .collect::<Result<Vec<_>, _>>()?;
+        matchers.sort_by_key(|matcher| std::cmp::Reverse(matcher.head.len()));
+
+        Ok(Self { commands, matchers })
+    }
+}
+
+impl std::fmt::Display for CommandKindFmt<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f, "/// The kind of a command string")?;
+        writeln!(f, "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]")?;
+        writeln!(f, "#[non_exhaustive]")?;
+        writeln!(f, "pub enum CommandKind {{")?;
+        for command in &self.commands {
+            writeln!(f, "    /// [`{}`]", command.name)?;
+            writeln!(f, "    {},", command.name)?;
+        }
+        writeln!(f, "}}\n")?;
+
+        writeln!(f, "impl CommandKind {{")?;
+        writeln!(
+            f,
+            "    /// Recognises a command string by its head. The arguments are not validated."
+        )?;
+        writeln!(f, "    pub fn of(cmd: &str) -> Option<Self> {{")?;
+        writeln!(f, "        Self::split_head(cmd).map(|(kind, _)| kind)")?;
+        writeln!(f, "    }}\n")?;
+
+        writeln!(
+            f,
+            "    /// Reads the user id of a command string. Returns `None` if the command doesn't take one."
+        )?;
+        writeln!(f, "    pub fn user_id(cmd: &str) -> Option<i64> {{")?;
+        writeln!(f, "        let (kind, args) = Self::split_head(cmd)?;")?;
+        writeln!(f, "        match kind {{")?;
+        let with_user_id: Vec<String> = self
+            .commands
+            .iter()
+            .filter(|command| command.takes_user_id)
+            .map(|command| format!("Self::{}", command.name))
+            .collect();
+        writeln!(
+            f,
+            "            {} => args.trim_end().split(' ').next()?.parse().ok(),",
+            with_user_id.join(" | ")
+        )?;
+        writeln!(f, "            _ => None,")?;
+        writeln!(f, "        }}")?;
+        writeln!(f, "    }}\n")?;
+
+        writeln!(f, "    fn split_head(cmd: &str) -> Option<(Self, &str)> {{")?;
+        for matcher in &self.matchers {
+            write!(f, "{matcher}")?;
+        }
+        writeln!(f, "        None")?;
+        writeln!(f, "    }}")?;
+        writeln!(f, "}}")
+    }
+}
+
 #[derive(Default)]
 struct Parser {
     current_doc_section: Option<DocSection>,
@@ -426,5 +513,254 @@ impl DocSection {
             header,
             contents: Vec::new(),
         }
+    }
+}
+
+/// Commands with identical heads that are told apart by their arguments
+const SHARED_HEADS: &[SharedHead] = &[
+    // A link after the user id and the optional incognito flag
+    SharedHead {
+        fallback: "ApiAddContact",
+        special: "ApiConnect",
+        is_special: r#"args.split_whitespace().skip(1).any(|arg| !arg.starts_with("incognito="))"#,
+    },
+    // `#<viaGroupId>` after the group id
+    SharedHead {
+        fallback: "ApiAddMember",
+        special: "ApiAddMemberViaGroup",
+        is_special: "args.split(' ').nth(1).is_some_and(|arg| arg.starts_with('#'))",
+    },
+];
+
+struct SharedHead {
+    fallback: &'static str,
+    special: &'static str,
+    /// A Rust condition over `args`, the part of the command after the head
+    is_special: &'static str,
+}
+
+struct CommandHead<'a> {
+    name: &'a str,
+    /// The literal text before the first parameter
+    head: String,
+    end: HeadEnd,
+    takes_user_id: bool,
+}
+
+impl<'a> CommandHead<'a> {
+    fn new(command: &'a RecordType) -> Result<Self, String> {
+        let mut head = String::new();
+        let mut elements = lex(&command.syntax);
+
+        let first_param = loop {
+            match elements.next().transpose()? {
+                Some(SyntaxElement::Literal(literal)) => head.push_str(literal),
+                other => break other,
+            }
+        };
+
+        if head.is_empty() {
+            return Err(format!(
+                "The syntax of {} doesn't start with a literal",
+                command.name
+            ));
+        }
+
+        let takes_user_id = matches!(
+            first_param,
+            Some(SyntaxElement::TrivialMemberSubstitution {
+                member_name: "userId"
+            })
+        );
+
+        if !takes_user_id && command.syntax.contains("<userId>") {
+            return Err(format!(
+                "The user id of {} is not its first parameter",
+                command.name
+            ));
+        }
+
+        let end = if first_param.is_none() {
+            HeadEnd::Command
+        } else if head.ends_with(|c: char| c.is_alphanumeric()) {
+            HeadEnd::Word
+        } else {
+            HeadEnd::Delimiter
+        };
+
+        Ok(Self {
+            name: &command.name,
+            head,
+            end,
+            takes_user_id,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum HeadEnd {
+    /// There are no parameters, so the head is the whole command
+    Command,
+    /// The head must be followed by a space or nothing
+    Word,
+    /// The head ends with its own delimiter
+    Delimiter,
+}
+
+/// A single check of the generated `split_head` method
+struct Matcher<'a> {
+    head: String,
+    end: HeadEnd,
+    name: &'a str,
+    /// The other command with the same head and the condition that selects it
+    special: Option<(&'a str, &'static str)>,
+}
+
+impl<'a> Matcher<'a> {
+    fn new(sharing: &[&CommandHead<'a>]) -> Result<Self, String> {
+        let (fallback, special) = match sharing {
+            [only] => (only, None),
+            [first, second] => SHARED_HEADS
+                .iter()
+                .find(|shared| shared.fallback == first.name && shared.special == second.name)
+                .map(|shared| (first, Some((second.name, shared.is_special))))
+                .ok_or_else(|| unknown_shared_head(sharing))?,
+            _ => return Err(unknown_shared_head(sharing)),
+        };
+
+        Ok(Self {
+            head: fallback.head.clone(),
+            end: fallback.end,
+            name: fallback.name,
+            special,
+        })
+    }
+}
+
+impl std::fmt::Display for Matcher<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let head = &self.head;
+
+        match self.end {
+            HeadEnd::Command => {
+                writeln!(f, "        if cmd == {head:?} {{")?;
+            }
+            HeadEnd::Word => {
+                writeln!(f, "        if let Some(args) = cmd.strip_prefix({head:?})")?;
+                writeln!(
+                    f,
+                    "            && (args.is_empty() || args.starts_with(' '))"
+                )?;
+                writeln!(f, "        {{")?;
+            }
+            HeadEnd::Delimiter => {
+                writeln!(
+                    f,
+                    "        if let Some(args) = cmd.strip_prefix({head:?}) {{"
+                )?;
+            }
+        }
+
+        let args = match self.end {
+            HeadEnd::Command => "\"\"",
+            HeadEnd::Word | HeadEnd::Delimiter => "args",
+        };
+
+        if let Some((special, is_special)) = self.special {
+            writeln!(f, "            let kind = if {is_special} {{")?;
+            writeln!(f, "                Self::{special}")?;
+            writeln!(f, "            }} else {{")?;
+            writeln!(f, "                Self::{}", self.name)?;
+            writeln!(f, "            }};")?;
+            writeln!(f, "            return Some((kind, {args}));")?;
+        } else {
+            writeln!(f, "            return Some((Self::{}, {args}));", self.name)?;
+        }
+
+        writeln!(f, "        }}")
+    }
+}
+
+fn unknown_shared_head(sharing: &[&CommandHead<'_>]) -> String {
+    let names: Vec<&str> = sharing.iter().map(|command| command.name).collect();
+    format!(
+        "Don't know how to tell apart commands with the same head {:?}: {}",
+        sharing[0].head,
+        names.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn longer_head_is_checked_before_its_prefix() {
+        let code = generate(&[
+            ("Delete", "/_delete <id>"),
+            ("DeleteUser", "/_delete user <userId>"),
+        ]);
+
+        assert!(position(&code, "\"/_delete user \"") < position(&code, "\"/_delete \""));
+    }
+
+    #[test]
+    fn command_without_parameters_is_compared_whole() {
+        let code = generate(&[("ListUsers", "/users")]);
+
+        assert!(code.contains("if cmd == \"/users\""));
+    }
+
+    #[test]
+    fn head_without_delimiter_must_end_a_word() {
+        let code = generate(&[("Connect", "/connect[ <target>]")]);
+
+        assert!(code.contains("args.is_empty() || args.starts_with(' ')"));
+    }
+
+    #[test]
+    fn user_id_is_read_only_for_commands_that_take_it() {
+        let code = generate(&[
+            ("ShowAddress", "/_show_address <userId>"),
+            ("Accept", "/_accept <contactReqId>"),
+        ]);
+
+        assert!(code.contains("Self::ShowAddress => args"));
+    }
+
+    #[test]
+    fn unknown_shared_head_is_rejected() {
+        let commands = [
+            command("First", "/_same <a>"),
+            command("Second", "/_same <b>"),
+        ];
+
+        assert!(CommandKindFmt::new(&commands).is_err());
+    }
+
+    #[test]
+    fn user_id_after_another_parameter_is_rejected() {
+        let commands = [command("Late", "/_late <id> <userId>")];
+
+        assert!(CommandKindFmt::new(&commands).is_err());
+    }
+
+    fn generate(syntaxes: &[(&str, &str)]) -> String {
+        let commands: Vec<RecordType> = syntaxes
+            .iter()
+            .map(|(name, syntax)| command(name, syntax))
+            .collect();
+
+        CommandKindFmt::new(&commands).unwrap().to_string()
+    }
+
+    fn command(name: &str, syntax: &str) -> RecordType {
+        let mut command = RecordType::new(name.to_owned(), vec![]);
+        command.syntax = syntax.to_owned();
+        command
+    }
+
+    fn position(code: &str, needle: &str) -> usize {
+        code.find(needle).unwrap()
     }
 }
