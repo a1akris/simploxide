@@ -8,8 +8,9 @@
 
 use futures::TryFutureExt as _;
 pub use simploxide_ffi_core::{
-    CallError, DbOpts, DefaultUser, Event as CoreEvent, InitError as CoreInitError, RawClient,
-    Result as CoreResult, SimplexVersion, VersionError, WorkerConfig,
+    CallError, DbOpts, DefaultUser, Event as CoreEvent, InitError as CoreInitError,
+    MigrationConfirmation, RawClient, Result as CoreResult, SimplexVersion, SysCallError,
+    SysInitError, VersionError, WorkerConfig,
 };
 
 use simploxide_api_types::{
@@ -216,14 +217,28 @@ impl BotBuilder {
     /// Create public address and auto accept users.
     /// See [what a launch changes](BotSettings#what-a-launch-changes)
     pub fn auto_accept(mut self) -> Self {
-        self.settings.auto_accept = Some(String::default());
+        self.settings = self.settings.auto_accept();
         self
     }
 
     /// [Self::auto_accept] with a welcome message.
     /// See [what a launch changes](BotSettings#what-a-launch-changes)
     pub fn auto_accept_with(mut self, welcome_message: impl Into<String>) -> Self {
-        self.settings.auto_accept = Some(welcome_message.into());
+        self.settings = self.settings.auto_accept_with(welcome_message);
+        self
+    }
+
+    /// Create a public address whose contact requests the bot answers itself.
+    /// See [what a launch changes](BotSettings#what-a-launch-changes)
+    pub fn manual_accept(mut self) -> Self {
+        self.settings = self.settings.manual_accept();
+        self
+    }
+
+    /// [Self::manual_accept] with a welcome message.
+    /// See [what a launch changes](BotSettings#what-a-launch-changes)
+    pub fn manual_accept_with(mut self, welcome_message: impl Into<String>) -> Self {
+        self.settings = self.settings.manual_accept_with(welcome_message);
         self
     }
 
@@ -304,15 +319,6 @@ impl BotFarmBuilder {
         }
     }
 
-    /// Override the default user created for empty databases.
-    ///
-    /// By default the default user name matches the bot name. This setting allows to create a user
-    /// different from an active bot
-    pub fn with_default_user(mut self, user: DefaultUser) -> Self {
-        self.inner.default_user = Some(user);
-        self
-    }
-
     /// Override FFI worker thread settings. See [`WorkerConfig`] for available options.
     pub fn with_worker_config(mut self, config: WorkerConfig) -> Self {
         self.inner.worker_config = config;
@@ -321,10 +327,10 @@ impl BotFarmBuilder {
 
     /// Initialise the SimpleX FFI runtime and return a farm
     pub async fn launch(self) -> Result<InitFarm, BotInitError> {
-        let display_name = self.inner.display_name();
+        let name = self.inner.display_name.clone();
         let (client, events) = self.inner.into_instance().await?;
 
-        let bot = crate::bot::BotFarm::init(display_name, client, events).await?;
+        let bot = crate::bot::BotFarm::init(name, client, events).await?;
         Ok(bot)
     }
 }
@@ -353,14 +359,6 @@ impl FfiBotBuilder {
             .unwrap_or_else(|| DefaultUser::bot(&self.display_name));
 
         init_with_config(default_user, self.db_opts, self.worker_config).map_err(BotInitError::Init)
-    }
-
-    #[cfg(feature = "farm")]
-    fn display_name(&self) -> String {
-        self.default_user
-            .as_ref()
-            .map(|u| u.display_name.clone())
-            .unwrap_or_else(|| self.display_name.clone())
     }
 }
 

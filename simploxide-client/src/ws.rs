@@ -395,14 +395,28 @@ impl BotBuilder {
     /// Create public address and auto accept users.
     /// See [what a launch changes](BotSettings#what-a-launch-changes)
     pub fn auto_accept(mut self) -> Self {
-        self.settings.auto_accept = Some(String::default());
+        self.settings = self.settings.auto_accept();
         self
     }
 
     /// Set a welcome message. This automatically creates a public address with enabled auto_accept.
     /// See [what a launch changes](BotSettings#what-a-launch-changes)
     pub fn auto_accept_with(mut self, welcome_message: impl Into<String>) -> Self {
-        self.settings.auto_accept = Some(welcome_message.into());
+        self.settings = self.settings.auto_accept_with(welcome_message);
+        self
+    }
+
+    /// Create a public address whose contact requests the bot answers itself.
+    /// See [what a launch changes](BotSettings#what-a-launch-changes)
+    pub fn manual_accept(mut self) -> Self {
+        self.settings = self.settings.manual_accept();
+        self
+    }
+
+    /// [Self::manual_accept] with a welcome message.
+    /// See [what a launch changes](BotSettings#what-a-launch-changes)
+    pub fn manual_accept_with(mut self, welcome_message: impl Into<String>) -> Self {
+        self.settings = self.settings.manual_accept_with(welcome_message);
         self
     }
 

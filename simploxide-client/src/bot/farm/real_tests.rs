@@ -228,7 +228,7 @@ async fn the_last_prepared_user_can_be_prepared_again_after_a_removal<B: Backend
     let alice = farm.prepare_bot(BotSettings::new("Alice")).await.unwrap();
     farm.prepare_bot(BotSettings::new("Bob")).await.unwrap();
 
-    farm.remove(alice).await.unwrap();
+    farm.delete(alice).await.unwrap();
 
     farm.prepare_bot(BotSettings::new("Bob")).await.unwrap();
 }
@@ -237,7 +237,7 @@ async fn a_removed_user_is_no_longer_listed<B: Backend>() {
     let mut farm = new_farm::<B>("removed_not_listed").await;
     let alice = farm.prepare_bot(BotSettings::new("Alice")).await.unwrap();
 
-    farm.remove(alice).await.unwrap();
+    farm.delete(alice).await.unwrap();
 
     assert!(farm.user("Alice").is_none());
 }
@@ -490,7 +490,7 @@ async fn the_farm_user_cannot_be_deleted<B: Backend>() {
 async fn the_farm_user_cannot_be_removed<B: Backend>() {
     let mut farm = new_farm::<B>("farm_user_removed").await;
 
-    let result = farm.remove(UserId::from_raw(FARM_USER_ID)).await;
+    let result = farm.delete(UserId::from_raw(FARM_USER_ID)).await;
 
     assert!(result.is_err());
 }
@@ -804,7 +804,7 @@ async fn a_user_can_be_prepared_after_its_rename_was_cancelled<B: Backend>() {
 async fn a_name_can_be_prepared_after_the_removal_of_its_user_was_cancelled<B: Backend>() {
     let (mut farm, ran) = farm_losing_an_answer::<B>("lost_removal", FARM, "/_delete user ").await;
     let alice = farm.prepare_bot(BotSettings::new("Alice")).await.unwrap();
-    cancel(farm.remove(alice), &ran).await;
+    cancel(farm.delete(alice), &ran).await;
 
     let retry = farm.prepare_bot(BotSettings::new("Alice")).await;
 
@@ -815,9 +815,9 @@ async fn a_failed_removal_of_a_user_that_is_gone_unlists_it<B: Backend>() {
     let (mut farm, ran) =
         farm_losing_an_answer::<B>("lost_removal_again", FARM, "/_delete user ").await;
     let alice = farm.prepare_bot(BotSettings::new("Alice")).await.unwrap();
-    cancel(farm.remove(alice), &ran).await;
+    cancel(farm.delete(alice), &ran).await;
 
-    assert!(farm.remove(alice).await.is_err());
+    assert!(farm.delete(alice).await.is_err());
 
     assert!(farm.user("Alice").is_none());
 }

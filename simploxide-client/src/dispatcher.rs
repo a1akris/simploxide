@@ -334,7 +334,7 @@ where
     /// - The handler signature is `AsyncFnMut(ev: Arc<{EventType}>, ctx: &mut Ctx) -> {Output}`, see
     ///   [`HandlerOutput`]
     /// - `Ctx` is whatever type you pass when creating the dispatcher with
-    ///   `events.into_local_dispatcher(ctx)`. It will be passed by a mutable reference into all handlers
+    ///   `events.into_dispatcher(ctx)`. It will be passed by a mutable reference into all handlers
     /// - `{Eventype}` is one of the data structs defined in [`crate::events`]. Events are dispatched
     ///   statically so this type links the handler to event. When handlers with the same `{EvenType}` are set
     ///   multiple times the last one wins.
@@ -568,16 +568,16 @@ where
     /// Unlike [Dispatcher::sequential_dispatch] this clones `Ctx` per event (no `&mut`) and the
     /// resulting future is `Send`. Use when handler execution order matters but you need a
     /// sendable future, e.g. inside `tokio::spawn`.
-    pub async fn dispatch_sequentially(self) -> Stopped<P, Ctx, D::Value, D::Error>
+    pub async fn dispatch_one_by_one(self) -> Stopped<P, Ctx, D::Value, D::Error>
     where
         H: ErrorPolicy<D::Value, D::Error>,
     {
         self.run_one_by_one(std::future::pending()).await
     }
 
-    /// Like [`Self::dispatch_sequentially`] but also stops when `token` is cancelled.
+    /// Like [`Self::dispatch_one_by_one`] but also stops when `token` is cancelled.
     #[cfg(feature = "cancellation")]
-    pub async fn dispatch_sequentially_with_cancellation(
+    pub async fn dispatch_one_by_one_with_cancellation(
         self,
         token: CancellationToken,
     ) -> Stopped<P, Ctx, D::Value, D::Error>
@@ -1266,9 +1266,7 @@ mod tests {
         };
 
         let concurrent = tokio::spawn(assert_send(chain(events(&["stop"])).dispatch()));
-        let one_by_one = tokio::spawn(assert_send(
-            chain(events(&["stop"])).dispatch_sequentially(),
-        ));
+        let one_by_one = tokio::spawn(assert_send(chain(events(&["stop"])).dispatch_one_by_one()));
 
         assert!(concurrent.await.unwrap().result.is_ok());
         assert!(one_by_one.await.unwrap().result.is_ok());

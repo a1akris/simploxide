@@ -2,7 +2,7 @@
 
 pub use crate::{
     ClientApi as _, OrBreak as _, SkipBadResponse as _,
-    bot::{BotName, BotProfileSettings, BotSettings},
+    bot::{Accept, AcceptMode, BotName, BotProfileSettings, BotSettings},
     client_api::*,
     commands::*,
     dispatcher::skip_bad_responses,

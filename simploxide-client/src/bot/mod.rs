@@ -167,7 +167,7 @@ impl<C: ClientApi> Bot<C> {
         // The profile can't tell whether there is an address: it may be unpublished, or gone while
         // its link is still there
         let has_address = self.find_address().await?.is_some();
-        let welcome_message = settings.auto_accept.clone();
+        let accept = settings.accept.clone();
         // Sending the link of a published address keeps contacts from seeing it removed and set
         // again
         let contact_link = profile_link.filter(|_| has_address);
@@ -183,15 +183,15 @@ impl<C: ClientApi> Bot<C> {
             self.client.update_profile(self.user_id(), profile).await?;
         }
 
-        match welcome_message {
-            Some(welcome_message) => {
+        match accept {
+            Some(accept) => {
                 if !has_address {
                     self.create_address().await?;
                 }
 
-                // Requests that arrive before auto accept is on are never accepted, so it has to
-                // be on before the address is published
-                self.configure_address(Self::address_settings(Some(welcome_message)))
+                // Requests that arrive before auto accept is on are never accepted automatically,
+                // so the address is configured before it is published
+                self.configure_address(Self::address_settings(Some(accept)))
                     .await?;
                 self.publish_address().await?;
             }
@@ -230,15 +230,20 @@ impl<C: ClientApi> Bot<C> {
         profile
     }
 
-    /// Settings of an address that accepts contacts if there is a welcome message, even an empty one
-    fn address_settings(welcome_message: Option<String>) -> AddressSettings {
+    /// Settings of the address. Without `accept` nothing is accepted and there is no message
+    fn address_settings(accept: Option<Accept>) -> AddressSettings {
+        let is_auto = accept
+            .as_ref()
+            .is_some_and(|accept| accept.mode == AcceptMode::Auto);
+
         AddressSettings {
             business_address: false,
-            auto_accept: welcome_message.is_some().then(|| AutoAccept {
+            auto_accept: is_auto.then(|| AutoAccept {
                 accept_incognito: false,
                 undocumented: Default::default(),
             }),
-            auto_reply: welcome_message
+            auto_reply: accept
+                .and_then(|accept| accept.welcome)
                 .filter(|message| !message.is_empty())
                 .map(MsgContent::make_text),
             chat_layout: None,
@@ -1369,6 +1374,22 @@ impl crate::ffi::Bot {
     }
 }
 
+/// How the public address of a bot takes contact requests
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Accept {
+    pub mode: AcceptMode,
+    /// Sent to each new contact
+    pub welcome: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcceptMode {
+    /// SimpleX accepts the requests
+    Auto,
+    /// The bot accepts or rejects the requests
+    Manual,
+}
+
 /// Passed to [`Bot::init`] to configure bot identity and startup behaviour.
 ///
 /// # What a launch changes
@@ -1379,20 +1400,20 @@ impl crate::ffi::Bot {
 /// The address is the exception, a launch never deletes it, because a deleted address can't be
 /// restored:
 ///
-/// | Settings            | No address yet        | Address exists |
-/// |---------------------|-----------------------|----------------|
-/// | Without auto accept | None is created       | Kept, published or not as before. Auto accept is turned off and the welcome message is removed |
-/// | With auto accept    | Created and published | Kept and published. Auto accept is on, with the given welcome message or none |
+/// | Settings             | No address yet        | Address exists |
+/// |----------------------|-----------------------|----------------|
+/// | Without `accept`     | None is created       | Kept, published or not as before. Auto accept is turned off and the welcome message is removed |
+/// | With `auto_accept`   | Created and published | Kept and published. Auto accept is on, with the given welcome message or none |
+/// | With `manual_accept` | Created and published | Kept and published. Auto accept is off, with the given welcome message or none |
 ///
-/// Without auto accept, contact requests arrive as [`crate::events::ReceivedContactRequest`] and
-/// wait until the bot answers them. To delete the address call [`Bot::delete_address`], which makes
-/// the bot unreachable through it.
+/// Unless auto accept is on, contact requests arrive as
+/// [`crate::events::ReceivedContactRequest`] and wait until the bot answers them. To delete the
+/// address call [`Bot::delete_address`], which makes the bot unreachable through it.
 #[derive(Debug, Clone)]
 pub struct BotSettings {
     pub display_name: BotName,
-    /// If string is empty creates an auto-accepting address without a message. If string is not
-    /// empty adds a welcome message to the address
-    pub auto_accept: Option<String>,
+    /// How the public address takes contact requests. `None` neither creates nor deletes one
+    pub accept: Option<Accept>,
     pub profile_settings: Option<BotProfileSettings>,
     pub avatar: Option<ImagePreview>,
     pub bio: Option<String>,
@@ -1403,7 +1424,7 @@ impl BotSettings {
     pub fn new(display_name: impl Into<BotName>) -> Self {
         Self {
             display_name: display_name.into(),
-            auto_accept: None,
+            accept: None,
             profile_settings: None,
             avatar: None,
             bio: None,
@@ -1435,15 +1456,30 @@ impl BotSettings {
 
     /// Create a public auto-accepting address during the intialisation. See
     /// [what a launch changes](BotSettings#what-a-launch-changes)
-    pub fn auto_accept(mut self) -> Self {
-        self.auto_accept = Some(String::default());
-        self
+    pub fn auto_accept(self) -> Self {
+        self.with_accept(AcceptMode::Auto, None)
     }
 
     /// Create a public auto-accepting address with a welcome meesage during the intialisation. See
     /// [what a launch changes](BotSettings#what-a-launch-changes)
-    pub fn auto_accept_with(mut self, welcome_message: impl Into<String>) -> Self {
-        self.auto_accept = Some(welcome_message.into());
+    pub fn auto_accept_with(self, welcome_message: impl Into<String>) -> Self {
+        self.with_accept(AcceptMode::Auto, Some(welcome_message.into()))
+    }
+
+    /// Create a public address whose contact requests the bot answers itself. See
+    /// [what a launch changes](BotSettings#what-a-launch-changes)
+    pub fn manual_accept(self) -> Self {
+        self.with_accept(AcceptMode::Manual, None)
+    }
+
+    /// [`Self::manual_accept`] with a welcome message, which SimpleX sends to a contact when the
+    /// bot accepts it
+    pub fn manual_accept_with(self, welcome_message: impl Into<String>) -> Self {
+        self.with_accept(AcceptMode::Manual, Some(welcome_message.into()))
+    }
+
+    fn with_accept(mut self, mode: AcceptMode, welcome: Option<String>) -> Self {
+        self.accept = Some(Accept { mode, welcome });
         self
     }
 

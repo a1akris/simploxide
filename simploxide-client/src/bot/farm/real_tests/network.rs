@@ -295,6 +295,44 @@ async fn an_address_is_not_published_before_auto_accept_is_on<B: Backend>() {
     bot.delete_address().await.unwrap();
 }
 
+async fn a_launch_with_manual_accept_publishes_an_address_without_auto_accept<B: Backend>() {
+    let (client, _events) = new_instance::<B>("network_manual_address", "Alice").await;
+
+    let bot = Bot::init(client, alice().manual_accept()).await.unwrap();
+
+    assert!(profile_link(&bot).await.is_some());
+    assert!(!accepts_automatically(&bot).await);
+    bot.delete_address().await.unwrap();
+}
+
+async fn manual_accept_turns_auto_accept_off_and_keeps_the_address<B: Backend>() {
+    let (client, bot, _events) = instance_with_address::<B>("network_now_manual").await;
+    let link = profile_link(&bot).await;
+
+    Bot::init(client, alice().manual_accept()).await.unwrap();
+
+    assert!(!accepts_automatically(&bot).await);
+    assert_eq!(profile_link(&bot).await, link);
+    bot.delete_address().await.unwrap();
+}
+
+async fn a_contact_accepted_by_hand_gets_the_welcome_message<B: Backend>() {
+    let (client, events) = new_instance::<B>("network_manual_welcome", FARM).await;
+    let settings = alice().manual_accept_with("Welcome aboard");
+    let (farm, alice, mut alice_events) = launch::<B>(&client, events, settings).await;
+    let bob = BotSettings::new("Bob");
+    let (bob, mut bob_events) = farm.create_bot(bob).await.unwrap();
+
+    let address = alice.address().await.unwrap();
+    bob.initiate_connection(address).await.unwrap();
+    let request: Arc<ReceivedContactRequest> = next(&mut alice_events).await;
+    let accepted = alice.accept_contact(&request.contact_request).await;
+    accepted.unwrap();
+
+    assert_receives(&mut bob_events, "Welcome aboard").await;
+    clean_up(&farm, &[alice.user_id(), bob.user_id()]).await;
+}
+
 /// Big enough that its upload is still running when the message arrives
 #[cfg(feature = "xftp")]
 const BIG_FILE: usize = 16 << 20;
@@ -526,6 +564,14 @@ macro_rules! network_tests {
             $attributes $backend a_launch_that_failed_at_any_step_is_completed_by_the_next_one
         }
         real_test! { $attributes $backend an_address_is_not_published_before_auto_accept_is_on }
+        real_test! {
+            $attributes $backend
+            a_launch_with_manual_accept_publishes_an_address_without_auto_accept
+        }
+        real_test! {
+            $attributes $backend manual_accept_turns_auto_accept_off_and_keeps_the_address
+        }
+        real_test! { $attributes $backend a_contact_accepted_by_hand_gets_the_welcome_message }
         #[cfg(feature = "xftp")]
         real_test! { $attributes $backend a_download_completes_after_its_bot_dropped_the_stream }
         #[cfg(feature = "xftp")]

@@ -22,10 +22,12 @@ use std::{collections::BTreeMap, error::Error, sync::Arc};
 async fn main() -> Result<(), Box<dyn Error>> {
     let (bot, events) =
         ffi::BotBuilder::new("SimplOxide Examples", DbOpts::unencrypted("./test_db/bot"))
+            // A public address whose contact requests the bot accepts itself, see below
+            .manual_accept()
             .launch()
             .await?;
 
-    let address = bot.get_or_create_address().await?;
+    let address = bot.address().await?;
     println!("Bot address: {address}");
 
     let dialogue = Dialogue::new(

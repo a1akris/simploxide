@@ -38,7 +38,7 @@ log.workspace = true
 serde-aux.workspace = true
 serde_json.workspace = true
 serde.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "macros"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt"] }
 
 simploxide-core = { version = "0.9.0", path = "../simploxide-core" }
 simploxide-ws-core = { version = "0.6.0", path = "../simploxide-ws-core", optional = true }

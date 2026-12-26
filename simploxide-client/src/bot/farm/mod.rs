@@ -202,7 +202,7 @@ impl<C: ClientApi, P: EventParser> BotFarm<Init<C, P>> {
     /// Permanently delete a user.
     ///
     /// The farm user can't be deleted, this fails with the `CantDeleteActiveUser` chat error.
-    pub async fn remove(&mut self, user_id: impl Into<UserId>) -> Result<(), C::Error> {
+    pub async fn delete(&mut self, user_id: impl Into<UserId>) -> Result<(), C::Error> {
         let user_id = user_id.into();
 
         if user_id == self.state.farm_id {
@@ -228,14 +228,14 @@ impl<C: ClientApi, P: EventParser> BotFarm<Init<C, P>> {
         }
     }
 
-    pub async fn remove_by_name(&mut self, name: &str) -> Result<(), C::Error> {
+    pub async fn delete_by_name(&mut self, name: &str) -> Result<(), C::Error> {
         self.refresh_cache().await?;
 
         let Some(user) = self.state.cache.get(name) else {
             return Ok(());
         };
 
-        self.remove(UserId::from(user)).await
+        self.delete(UserId::from(user)).await
     }
 
     async fn delete_user(&mut self, user_id: UserId) -> Result<(), C::Error> {
